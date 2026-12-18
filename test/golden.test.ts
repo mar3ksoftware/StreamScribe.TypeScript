@@ -1,0 +1,907 @@
+// Golden-vector tests: decode the frozen .NET wire vectors in
+// fixtures/golden/ (copied from the StreamScribe repo - the source of truth
+// for the wire format) and re-encode them byte-identically.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  baselinesMatch,
+  clearBit,
+  clearFlag,
+  ContextNullError,
+  crc32,
+  crc32c,
+  createImmutableStream,
+  createMutableStream,
+  createStreamBuilder,
+  brotliConverter,
+  crc32Converter,
+  decodeLz4Block,
+  decimalFromBits,
+  decimalToBits,
+  defineModel,
+  deserialize,
+  deserializeUnion,
+  dumpLayout,
+  ensureCompatible,
+  extractValue,
+  fingerprint,
+  dumpBaseline,
+  encodeLz4Block,
+  generateChunks,
+  generateChunksAsync,
+  generateChunksAsyncEnumerable,
+  getBits,
+  getBits64,
+  getSignedBits,
+  getSignedBits64,
+  guidFromBytes,
+  hasFlag,
+  ImmutableStream,
+  inspect,
+  insertValue,
+  InteractivePointer,
+  isBitSet,
+  guidToBytes,
+  layoutHash,
+  lz4Converter,
+  maskUInt32,
+  maskUInt64,
+  MutableStream,
+  packUInt32,
+  packUInt64,
+  PointerOverflowError,
+  readMessageFrameAsync,
+  readMessageFrames,
+  readMessagesAsync,
+  readObject,
+  registerConverter,
+  readTagged,
+  ScribeFormatError,
+  serialize,
+  serializedSize,
+  serializeUnion,
+  setBit,
+  setBits,
+  setBits64,
+  setFlag,
+  setSignedBits,
+  StreamBuilder,
+  toJsonSchema,
+  toTypeScript,
+  TruncatedInputError,
+  unpackUInt32,
+  unpackUInt64,
+  WireReader,
+  WireWriter,
+  verifyBaseline,
+  writeMessageAsync,
+  writeMessageFrame,
+  writeObject,
+  writeTagged,
+  type Converter,
+  type MemoryChunk,
+  type ModelDef,
+  type UnionDef,
+} from '../src/index.js';
+
+function vector(name: string): Uint8Array {
+  const path = fileURLToPath(new URL(`../../fixtures/golden/${name}`, import.meta.url));
+  return new Uint8Array(readFileSync(path));
+}
+
+interface GoldenPrimitives { A: number; B: number; C: number; D: number; E: string; F: boolean }
+const GoldenPrimitives = defineModel({
+  name: 'GoldenPrimitives',
+  fields: [
+    { name: 'A', order: 0, type: 'int32' },
+    { name: 'B', order: 1, type: 'uint16', endian: 'big' },
+    { name: 'C', order: 2, type: 'uint32', format: 'varUInt32' },
+    { name: 'D', order: 3, type: 'int32', format: 'int24' },
+    { name: 'E', order: 4, type: 'string' },
+    { name: 'F', order: 5, type: 'bool' },
+  ],
+});
+
+test('G1 primitives: decode values and re-encode byte-identically', () => {
+  const bytes = vector('G1_Primitives.bin');
+  const value = deserialize<GoldenPrimitives>(GoldenPrimitives, bytes);
+  assert.equal(value.A, 0x01020304);
+  assert.equal(value.B, 0x0506);
+  assert.equal(value.C, 300);
+  assert.equal(value.D, -1);
+  assert.equal(value.E, 'Hi');
+  assert.equal(value.F, true);
+  assert.deepEqual(serialize(GoldenPrimitives, value), bytes);
+});
+
+interface GoldenCollections { Numbers: number[]; Words: string[] }
+const GoldenCollections = defineModel({
+  name: 'GoldenCollections',
+  fields: [
+    { name: 'Numbers', order: 0, type: 'array', element: { type: 'int32' } },
+    { name: 'Words', order: 1, type: 'array', lengthPrefix: 'u16', element: { type: 'string' } },
+  ],
+});
+
+test('G2 collections: decode values and re-encode byte-identically', () => {
+  const bytes = vector('G2_Collections.bin');
+  const value = deserialize<GoldenCollections>(GoldenCollections, bytes);
+  assert.deepEqual(value.Numbers, [1, 2]);
+  assert.deepEqual(value.Words, ['a', 'bc']);
+  assert.deepEqual(serialize(GoldenCollections, value), bytes);
+});
+
+const GoldenBits = defineModel({
+  name: 'GoldenBits',
+  fields: [
+    { name: 'Kind', order: 0, type: 'uint32', bitOffset: 0, bitWidth: 2 },
+    { name: 'Flags', order: 0, type: 'uint32', bitOffset: 2, bitWidth: 3 },
+  ],
+});
+
+test('G3 bits: decode values and re-encode byte-identically', () => {
+  const bytes = vector('G3_Bits.bin');
+  const value = deserialize<{ Kind: number; Flags: number }>(GoldenBits, bytes);
+  assert.equal(value.Kind, 3);
+  assert.equal(value.Flags, 5);
+  assert.deepEqual(serialize(GoldenBits, value), bytes);
+});
+
+const GoldenFraming = defineModel({
+  name: 'GoldenFraming',
+  fields: [
+    { name: 'Length', order: 0, type: 'uint32' },
+    { name: 'Payload', order: 1, type: 'bytes', countFrom: 'Length' },
+    { name: 'Tag', order: 2, type: 'bytes', fixedLength: 4 },
+    { name: 'Check', order: 3, type: 'uint16', padAfter: 2 },
+  ],
+});
+
+test('G4 framing: CountFrom, fixed padding and PadAfter round-trip', () => {
+  const bytes = vector('G4_Framing.bin');
+  const value = deserialize<{ Length: number; Payload: Uint8Array; Tag: Uint8Array; Check: number }>(
+    GoldenFraming, bytes,
+  );
+  assert.equal(value.Length, 3);
+  assert.deepEqual([...value.Payload], [0xaa, 0xbb, 0xcc]);
+  assert.deepEqual([...value.Tag], [0x01, 0x02, 0x00, 0x00]);
+  assert.equal(value.Check, 0x1234);
+  assert.deepEqual(serialize(GoldenFraming, value), bytes);
+});
+
+const GoldenCrc = defineModel({
+  name: 'GoldenCrc',
+  fields: [
+    { name: 'Length', order: 0, type: 'uint32' },
+    { name: 'Data', order: 1, type: 'bytes', countFrom: 'Length' },
+    { name: 'Checksum', order: 2, type: 'uint32', converter: crc32Converter },
+  ],
+});
+
+test('G5 crc: decode values, verify checksum, re-encode byte-identically', () => {
+  const bytes = vector('G5_Crc.bin');
+  const value = deserialize<{ Length: number; Data: Uint8Array; Checksum: number }>(GoldenCrc, bytes);
+  assert.equal(value.Length, 3);
+  assert.deepEqual([...value.Data], [0x61, 0x62, 0x63]);
+  assert.deepEqual(serialize(GoldenCrc, value), bytes);
+  const corrupted = bytes.slice();
+  corrupted[5] ^= 0xff; // inside the "abc" payload (after the 4-byte length)
+  assert.throws(() => deserialize(GoldenCrc, corrupted), /CRC32 mismatch/);
+});
+
+const GoldenOptional = defineModel({
+  name: 'GoldenOptional',
+  fields: [
+    { name: 'Name', order: 0, type: 'string' },
+    { name: 'Level', order: 1, type: 'int32', optional: true },
+  ],
+});
+
+test('G6 optional: full vector round-trips, short vector keeps the default', () => {
+  const full = vector('G6_OptionalFull.bin');
+  const value = deserialize<{ Name: string; Level: number }>(GoldenOptional, full);
+  assert.equal(value.Name, 'Z');
+  assert.equal(value.Level, 7);
+  assert.deepEqual(serialize(GoldenOptional, value), full);
+
+  const short = deserialize<{ Name: string; Level: number }>(GoldenOptional, vector('G6_OptionalShort.bin'));
+  assert.equal(short.Name, 'Z');
+  assert.equal(short.Level, 0);
+});
+
+const GoldenWhen = defineModel({
+  name: 'GoldenWhen',
+  fields: [
+    { name: 'Armed', order: 0, type: 'bool' },
+    { name: 'Yield', order: 1, type: 'int32', when: 'Armed' },
+  ],
+});
+
+test('G8 when: true carries the member, false skips it (and reads the default)', () => {
+  const armedBytes = vector('G8_WhenTrue.bin');
+  const armed = deserialize<{ Armed: boolean; Yield: number }>(GoldenWhen, armedBytes);
+  assert.equal(armed.Armed, true);
+  assert.equal(armed.Yield, 42);
+  assert.deepEqual(serialize(GoldenWhen, armed), armedBytes);
+
+  const disarmedBytes = vector('G8_WhenFalse.bin');
+  const disarmed = deserialize<{ Armed: boolean; Yield: number }>(GoldenWhen, disarmedBytes);
+  assert.equal(disarmed.Armed, false);
+  assert.equal(disarmed.Yield, 0);
+  assert.deepEqual(serialize(GoldenWhen, disarmed), disarmedBytes);
+});
+
+// ---------------------------------------------------------------------------
+// Unit checks for the wire helpers
+// ---------------------------------------------------------------------------
+
+test('crc32 matches the standard check value', () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+});
+
+test('varint encodings round-trip', () => {
+  const w = new WireWriter();
+  w.writeVarUInt32(300);
+  w.writeVarUInt32(0xffffffff);
+  w.writeVarInt32(-1);
+  w.writeVarInt32(123456);
+  w.writeSevenBitEncodedInt(-1);
+  const r = new WireReader(w.toBytes());
+  assert.equal(r.readVarUInt32(), 300);
+  assert.equal(r.readVarUInt32(), 0xffffffff);
+  assert.equal(r.readVarInt32(), -1);
+  assert.equal(r.readVarInt32(), 123456);
+  assert.equal(r.readSevenBitEncodedInt(), -1);
+  assert.equal(r.atEnd, true);
+});
+
+test('seven-bit -1 is five bytes (BinaryWriter-compatible)', () => {
+  const w = new WireWriter();
+  w.writeSevenBitEncodedInt(-1);
+  assert.deepEqual([...w.toBytes()], [0xff, 0xff, 0xff, 0xff, 0x0f]);
+});
+
+test('48-bit ints round-trip at the edges', () => {
+  const w = new WireWriter();
+  w.writeInt48(-(2 ** 47));
+  w.writeUInt48(2 ** 48 - 1);
+  w.writeInt48(123456789, 'big');
+  const r = new WireReader(w.toBytes());
+  assert.equal(r.readInt48(), -(2 ** 47));
+  assert.equal(r.readUInt48(), 2 ** 48 - 1);
+  assert.equal(r.readInt48('big'), 123456789);
+  assert.throws(() => new WireWriter().writeInt48(2 ** 47), /out of range/);
+});
+
+test('float16 round-trips common values', () => {
+  for (const v of [0, 1.5, -2, 65504, 0.00006103515625, -0.000000059604644775390625]) {
+    const w = new WireWriter();
+    w.writeFloat16(v);
+    assert.equal(new WireReader(w.toBytes()).readFloat16(), v, `float16 ${v}`);
+  }
+  const w = new WireWriter();
+  w.writeFloat16(Infinity);
+  assert.equal(new WireReader(w.toBytes()).readFloat16(), Infinity);
+});
+
+test('guid bytes follow the .NET mixed-endian layout', () => {
+  const guid = '00112233-4455-6677-8899-aabbccddeeff';
+  const bytes = guidToBytes(guid);
+  assert.deepEqual(
+    [...bytes],
+    [0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff],
+  );
+  assert.equal(guidFromBytes(bytes), guid);
+});
+
+test('decimal bits round-trip exact strings', () => {
+  for (const s of ['0', '1.5', '-123.4500', '79228162514264337593543950335', '0.001']) {
+    assert.equal(decimalFromBits(decimalToBits(s)), s);
+  }
+  assert.deepEqual(decimalToBits('1.5'), [15, 0, 0, 1 << 16]);
+});
+
+test('lz4: literal block round-trips and match decoding works', () => {
+  const payload = new TextEncoder().encode('the quick brown fox jumps over the lazy dog '.repeat(4));
+  const block = encodeLz4Block(payload);
+  assert.deepEqual(decodeLz4Block(block, payload.length), payload);
+
+  // Hand-built block: literals "ab", match offset 2 length 4, end token.
+  const matchBlock = Uint8Array.of(0x20, 0x61, 0x62, 0x02, 0x00, 0x00);
+  assert.equal(new TextDecoder().decode(decodeLz4Block(matchBlock, 6)), 'ababab');
+
+  assert.throws(() => decodeLz4Block(Uint8Array.of(0x10, 0x61), 5), /decoded 1 byte/);
+});
+
+test('lz4 converter field round-trips through a model (incl. empty)', () => {
+  const model = defineModel({
+    name: 'Lz4Packet',
+    fields: [{ name: 'Blob', order: 0, type: 'bytes', converter: lz4Converter }],
+  });
+  const value = { Blob: new TextEncoder().encode('compressible compressible compressible') };
+  const back = deserialize<{ Blob: Uint8Array }>(model, serialize(model, value));
+  assert.deepEqual(back.Blob, value.Blob);
+
+  const emptyBack = deserialize<{ Blob: Uint8Array }>(model, serialize(model, { Blob: new Uint8Array(0) }));
+  assert.equal(emptyBack.Blob.length, 0);
+});
+
+test('message framing round-trips and truncated frames throw', () => {
+  const w = new WireWriter();
+  writeMessageFrame(w, Uint8Array.of(1, 2, 3));
+  writeMessageFrame(w, new TextEncoder().encode('second'));
+  const frames = readMessageFrames(w.toBytes());
+  assert.equal(frames.length, 2);
+  assert.deepEqual([...frames[0]], [1, 2, 3]);
+  assert.equal(new TextDecoder().decode(frames[1]), 'second');
+  assert.throws(() => readMessageFrames(Uint8Array.of(5, 0, 0, 0, 1)), TruncatedInputError);
+});
+
+test('tagged envelopes sort, skip unknown/reserved and reject tag 0', () => {
+  const bytes = writeTagged([
+    [7, Uint8Array.of(9)],
+    [1, Uint8Array.of(1, 2)],
+  ]);
+  const all = readTagged(bytes);
+  assert.deepEqual([...all.get(1)!], [1, 2]);
+  assert.deepEqual([...all.get(7)!], [9]);
+
+  const known = readTagged(bytes, { knownTags: [1] });
+  assert.equal(known.size, 1);
+  assert.equal(known.has(7), false);
+
+  assert.throws(() => writeTagged([[0, Uint8Array.of(1)]]), /positive/);
+  assert.throws(() => writeTagged([[3, Uint8Array.of(1)]], { reservedTags: [3] }), /reserved/);
+
+  const w = new WireWriter();
+  w.writeUInt32(0, 'little');
+  w.writeUInt32(1, 'little');
+  w.writeUInt8(0xaa);
+  assert.throws(() => readTagged(w.toBytes()), /reserved/);
+});
+
+test('unions round-trip by tag and reject unknown tags', () => {
+  const circle: ModelDef = defineModel({
+    name: 'Circle',
+    fields: [{ name: 'Radius', order: 0, type: 'float64' }],
+  });
+  const label: ModelDef = defineModel({
+    name: 'Label',
+    fields: [{ name: 'Text', order: 0, type: 'string' }],
+  });
+  const shape: UnionDef = { name: 'Shape', cases: { 1: circle, 2: label } };
+
+  const bytes = serializeUnion(shape, { tag: 2, value: { Text: 'hi' } });
+  const back = deserializeUnion(shape, bytes) as { tag: number; value: { Text: string } };
+  assert.equal(back.tag, 2);
+  assert.equal(back.value.Text, 'hi');
+
+  assert.throws(() => deserializeUnion(shape, Uint8Array.of(9)), /Unknown union tag 9/);
+});
+
+test('When with an enum literal gates the member', () => {
+  const model = defineModel({
+    name: 'ModePacket',
+    fields: [
+      {
+        name: 'Mode', order: 0, type: 'enum',
+        enumType: { underlying: 'int32', values: { Off: 0, On: 1 } },
+      },
+      { name: 'Extra', order: 1, type: 'string', when: 'Mode == On' },
+    ],
+  });
+  const on = serialize(model, { Mode: 1, Extra: 'yes' });
+  assert.deepEqual(deserialize<{ Mode: number; Extra: string }>(model, on), { Mode: 1, Extra: 'yes' });
+  const off = serialize(model, { Mode: 0, Extra: 'yes' });
+  assert.deepEqual(deserialize<{ Mode: number; Extra: string }>(model, off), { Mode: 0, Extra: '' });
+});
+
+test('CountFrom mismatch on write throws', () => {
+  assert.throws(
+    () => serialize(GoldenFraming, { Length: 9, Payload: Uint8Array.of(1), Tag: new Uint8Array(0), Check: 0 }),
+    /CountFrom/,
+  );
+});
+
+test('truncated input throws TruncatedInputError', () => {
+  const bytes = vector('G1_Primitives.bin');
+  assert.throws(() => deserialize(GoldenPrimitives, bytes.slice(0, bytes.length - 1)), TruncatedInputError);
+  assert.throws(() => deserialize(GoldenPrimitives, new Uint8Array(0)), TruncatedInputError);
+});
+
+// ---------------------------------------------------------------------------
+// Layout hash + schema export (parity with .NET ScribeDebug / ScribeSchema).
+// Hash goldens are the exact values asserted in the .NET test suite
+// (ScribeLayoutHashTests) for the same models; names carry the .NET full type
+// names so the fingerprints interoperate.
+
+const HASH_NS = 'StreamScribe.Tests.Serialization.';
+const HashGoldenPrimitives: ModelDef = {
+  name: HASH_NS + 'GoldenPrimitives',
+  fields: [
+    { name: 'A', order: 0, type: 'int32' },
+    { name: 'B', order: 1, type: 'uint16', endian: 'big' },
+    { name: 'C', order: 2, type: 'uint32', format: 'varUInt32' },
+    { name: 'D', order: 3, type: 'int32', format: 'int24' },
+    { name: 'E', order: 4, type: 'string' },
+    { name: 'F', order: 5, type: 'bool' },
+  ],
+};
+const HashGoldenBits: ModelDef = {
+  name: HASH_NS + 'GoldenBits',
+  fields: [
+    { name: 'Kind', order: 0, type: 'uint32', bitWidth: 2 },
+    { name: 'Flags', order: 0, type: 'uint32', bitOffset: 2, bitWidth: 3 },
+  ],
+};
+const HashGoldenFraming: ModelDef = {
+  name: HASH_NS + 'GoldenFraming',
+  fields: [
+    { name: 'Length', order: 0, type: 'uint32' },
+    { name: 'Payload', order: 1, type: 'bytes', countFrom: 'Length' },
+    { name: 'Tag', order: 2, type: 'bytes', fixedLength: 4 },
+    { name: 'Check', order: 3, type: 'uint16', padAfter: 2 },
+  ],
+};
+const HashGoldenCrc: ModelDef = {
+  name: HASH_NS + 'GoldenCrc',
+  fields: [
+    { name: 'Length', order: 0, type: 'uint32' },
+    { name: 'Data', order: 1, type: 'bytes', countFrom: 'Length' },
+    { name: 'Checksum', order: 2, type: 'uint32', converter: crc32Converter },
+  ],
+};
+const HashGoldenWhen: ModelDef = {
+  name: HASH_NS + 'GoldenWhen',
+  fields: [
+    { name: 'Armed', order: 0, type: 'bool' },
+    { name: 'Yield', order: 1, type: 'int32', when: 'Armed' },
+  ],
+};
+const HashWhenPacket: ModelDef = {
+  name: HASH_NS + 'WhenPacket',
+  fields: [
+    { name: 'HasPayload', order: 0, type: 'bool' },
+    { name: 'Payload', order: 1, type: 'int32', when: 'HasPayload' },
+    { name: 'Trailer', order: 2, type: 'byte' },
+  ],
+};
+
+test('layout hash matches the .NET golden values', () => {
+  assert.equal(layoutHash(HashGoldenPrimitives), '125efb6934e78486');
+  assert.equal(layoutHash(HashGoldenBits), '563edc108ec328cd');
+  assert.equal(layoutHash(HashGoldenCrc), '4d80503106e2898a');
+  assert.equal(layoutHash(HashGoldenWhen), '6256d2ecf581bd43');
+  assert.equal(layoutHash(HashWhenPacket), 'd94e10cfc6ccdcaa');
+  assert.equal(layoutHash(HashGoldenFraming), 'ec201b9ca927f975');
+  assert.equal(fingerprint(HashGoldenBits), layoutHash(HashGoldenBits));
+  assert.notEqual(layoutHash(HashGoldenBits), layoutHash(HashGoldenPrimitives));
+});
+
+test('dumpLayout describes framing, bits and converters', () => {
+  assert.match(dumpLayout(HashGoldenWhen), /when Armed/);
+  assert.match(dumpLayout(HashGoldenBits), /bits 2\+3 of 8 \(Little\)/);
+  assert.match(dumpLayout(HashGoldenFraming), /count from Length/);
+  assert.match(dumpLayout(HashGoldenFraming), /fixed 4/);
+  assert.match(dumpLayout(HashGoldenCrc), /converter StreamScribe\.Serialization\.ScribeCrc32Converter/);
+});
+
+test('ensureCompatible throws on fingerprint mismatch', () => {
+  assert.throws(() => ensureCompatible(HashGoldenBits, '0000000000000000'), /Protocol mismatch/);
+  ensureCompatible(HashGoldenBits, layoutHash(HashGoldenBits));
+});
+
+const SchemaCustomer: ModelDef = {
+  name: 'SchemaCustomer',
+  fields: [
+    { name: 'Name', order: 0, type: 'string' },
+    { name: 'Level', order: 1, type: 'int32', optional: true },
+  ],
+};
+const SchemaOrder = defineModel({
+  name: 'SchemaOrder',
+  fields: [
+    { name: 'Id', order: 0, type: 'int32' },
+    { name: 'Customer', order: 1, type: 'model', model: SchemaCustomer },
+    { name: 'Raw', order: 2, type: 'bytes', countFrom: 'Id' },
+    { name: 'HasNote', order: 3, type: 'bool' },
+    { name: 'Note', order: 4, type: 'string', when: 'HasNote' },
+  ],
+});
+
+test('json schema export mirrors ScribeSchema', () => {
+  const schema = toJsonSchema(SchemaOrder);
+  assert.match(schema, /"\$schema":"https:\/\/json-schema\.org\/draft\/2020-12\/schema"/);
+  assert.match(schema, /"title":"SchemaOrder"/);
+  assert.ok(schema.includes('"Id":{"type":"integer"}'));
+  assert.ok(schema.includes('"Customer":{"$ref":"#/$defs/SchemaCustomer"}'));
+  assert.ok(schema.includes('"Raw":{"type":"string","contentEncoding":"base64"}'));
+  assert.ok(schema.includes('"required":["Id","Customer","Raw","HasNote"]'));
+  assert.ok(schema.includes('"$defs":{"SchemaCustomer":{"type":"object"'));
+  assert.ok(toJsonSchema(SchemaCustomer).includes('"required":["Name"]'));
+});
+
+test('typescript export emits interfaces with optional marks', () => {
+  const ts = toTypeScript(SchemaOrder);
+  assert.ok(ts.includes('export interface SchemaOrder {'));
+  assert.ok(ts.includes('Id: number;'));
+  assert.ok(ts.includes('Customer: SchemaCustomer;'));
+  assert.ok(ts.includes('Raw: Uint8Array;'));
+  assert.ok(ts.includes('HasNote: boolean;'));
+  assert.ok(ts.includes('Note?: string;'));
+  assert.ok(ts.includes('export interface SchemaCustomer {'));
+  assert.ok(ts.includes('Level?: number;'));
+});
+
+// ---------------------------------------------------------------------------
+// Parity completion: LZ4 compression, Brotli, named converters, baselines,
+// Inspect, async framing, list-kind hashing.
+
+test('lz4 encoder compresses repetitive payloads and round-trips', () => {
+  const repetitive = new Uint8Array(10000).fill(7);
+  const encoded = encodeLz4Block(repetitive);
+  assert.ok(encoded.length < 100, 'expected strong compression, got ' + encoded.length);
+  assert.deepEqual(decodeLz4Block(encoded, repetitive.length), repetitive);
+  const semi = new Uint8Array(8192);
+  for (let i = 0; i < semi.length; i++) semi[i] = i % 97 < 90 ? (i >> 3) & 0xff : (i * 31) & 0xff;
+  const encSemi = encodeLz4Block(semi);
+  assert.ok(encSemi.length < semi.length);
+  assert.deepEqual(decodeLz4Block(encSemi, semi.length), semi);
+  assert.deepEqual(decodeLz4Block(encodeLz4Block(new Uint8Array(0)), 0), new Uint8Array(0));
+});
+
+test('brotli converter round-trips where a codec is available', () => {
+  const model = defineModel({
+    name: 'BrotliPacket',
+    fields: [{ name: 'Data', order: 0, type: 'bytes', converter: brotliConverter }],
+  });
+  const value = { Data: new TextEncoder().encode('compressible data '.repeat(20)) };
+  let bytes: Uint8Array;
+  try {
+    bytes = serialize(model, value);
+  } catch (e) {
+    // Older Node without node:zlib access: the converter reports this clearly.
+    if (e instanceof Error && e.message.includes('codec unavailable')) return;
+    throw e;
+  }
+  assert.deepEqual(deserialize(model, bytes), value);
+  assert.ok(bytes.length < value.Data.length);
+});
+
+const addOneConverter: Converter = {
+  write(writer, value) { writer.writeUInt32((value as number) + 1, 'little'); },
+  read(reader) { return reader.readUInt32('little') - 1; },
+};
+registerConverter('test-suite/add-one', addOneConverter, 'int32');
+
+test('named converter registry resolves, rejects duplicates and unknowns', () => {
+  assert.throws(() => registerConverter('test-suite/add-one', addOneConverter));
+  const model = defineModel({
+    name: 'InlinePacket',
+    fields: [
+      { name: 'Id', order: 0, type: 'int32' },
+      { name: 'Offset', order: 1, type: 'int32', converterName: 'test-suite/add-one' },
+    ],
+  });
+  assert.deepEqual(deserialize(model, serialize(model, { Id: 1, Offset: 5 })), { Id: 1, Offset: 5 });
+  assert.match(dumpLayout(model), /inline converter 'test-suite\/add-one'/);
+  assert.match(inspect(model, serialize(model, { Id: 1, Offset: 5 })), /\.Offset : inline converter 'test-suite\/add-one' = 5/);
+  const unknown = defineModel({
+    name: 'UnknownConvPacket',
+    fields: [{ name: 'X', order: 0, type: 'int32', converterName: 'test-suite/never-registered' }],
+  });
+  assert.throws(() => serialize(unknown, { X: 1 }), /unknown inline converter/);
+});
+
+test('list collection kind hashes differently from array (wire bytes identical)', () => {
+  const asArray: ModelDef = { name: 'Bag', fields: [{ name: 'Items', order: 0, type: 'array', element: { type: 'int32' } }] };
+  const asList: ModelDef = { name: 'Bag', fields: [{ name: 'Items', order: 0, type: 'array', collection: 'list', element: { type: 'int32' } }] };
+  assert.notEqual(layoutHash(asArray), layoutHash(asList));
+  assert.equal(dumpLayout(asArray), dumpLayout(asList));
+});
+
+const BaselineCircle: ModelDef = { name: 'BaselineCircle', fields: [{ name: 'Radius', order: 0, type: 'float64' }] };
+const BaselineSquare: ModelDef = { name: 'BaselineSquare', fields: [{ name: 'Side', order: 0, type: 'float64' }] };
+const BaselineShape: UnionDef = { name: 'BaselineShape', cases: { 1: BaselineCircle, 2: BaselineSquare } };
+const BaselineDoc: ModelDef = {
+  name: 'BaselineDoc',
+  fields: [
+    { name: 'Title', order: 0, type: 'string' },
+    { name: 'Shape', order: 1, type: 'union', union: BaselineShape },
+    { name: 'Count', order: 2, type: 'uint32' },
+    { name: 'Note', order: 3, type: 'string', optional: true },
+  ],
+};
+
+test('baseline dump is exact and stable; verify enforces the evolution policy', () => {
+  const baseline = dumpBaseline([BaselineDoc, BaselineShape]);
+  assert.equal(baseline, [
+    "# StreamScribe wire baseline v1. Lines: 'Type.Member: Order' and 'Type#tag: Case'.",
+    '# Regenerate with ScribeDebug.DumpBaseline() only for intentional protocol changes and review the diff.',
+    'BaselineCircle.Radius: 0',
+    'BaselineDoc.Title: 0',
+    'BaselineDoc.Shape: 1',
+    'BaselineDoc.Count: 2',
+    'BaselineDoc.Note: 3',
+    'BaselineShape#1: BaselineCircle',
+    'BaselineShape#2: BaselineSquare',
+    'BaselineSquare.Side: 0',
+  ].join('\n'));
+  assert.equal(dumpBaseline([BaselineShape, BaselineDoc]), baseline);
+  verifyBaseline(baseline, [BaselineDoc, BaselineShape]);
+  const DocNoTitle: ModelDef = { ...BaselineDoc, fields: BaselineDoc.fields.filter((f) => f.name !== 'Title') };
+  assert.throws(() => verifyBaseline(baseline, [DocNoTitle, BaselineShape]), /was removed/);
+  assert.throws(() => verifyBaseline(baseline.replace('BaselineDoc.Count: 2', 'BaselineDoc.Count: 9'), [BaselineDoc, BaselineShape]), /moved from order/);
+  assert.throws(() => verifyBaseline(baseline.replace('BaselineDoc.Title: 0\n', ''), [BaselineDoc, BaselineShape]), /new and required/);
+  const DocV2: ModelDef = { ...BaselineDoc, fields: [...BaselineDoc.fields, { name: 'Extra', order: 4, type: 'string', optional: true }] };
+  verifyBaseline(baseline, [DocV2, BaselineShape]);
+  assert.throws(
+    () => verifyBaseline(baseline.replace('BaselineShape#2: BaselineSquare', 'BaselineShape#2: BaselineCircle'), [BaselineDoc, BaselineShape]),
+    /changed case set/,
+  );
+  assert.throws(() => verifyBaseline('this is not a baseline', [BaselineDoc]), /Malformed baseline/);
+});
+
+test('baselinesMatch ignores line order and comments, detects changes', () => {
+  const baseline = dumpBaseline([BaselineDoc, BaselineShape]);
+  assert.ok(baselinesMatch(baseline, baseline));
+  assert.ok(baselinesMatch(baseline, baseline.split('\n').reverse().join('\n')));
+  assert.ok(!baselinesMatch(baseline, baseline.replace('BaselineDoc.Count: 2', 'BaselineDoc.Count: 3')));
+  assert.throws(() => baselinesMatch('nope', 'also nope'), /Malformed baseline/);
+});
+
+test('inspect annotates spans, values, absent members and truncation', () => {
+  const bytes = serialize(GoldenPrimitives, { A: 0x01020304, B: 0x0506, C: 300, D: -1, E: 'Hi', F: true });
+  const dump = inspect(GoldenPrimitives, bytes);
+  assert.match(dump, /\.A : Int32 \(Little\) = 16909060/);
+  assert.match(dump, /\.B : UInt16 \(Big\) = 1286/);
+  assert.match(dump, /\.E : string \(Utf8, prefix VarUInt32\) = "Hi"/);
+  assert.match(dump, /\.F : Boolean \(Little\) = True/);
+  assert.match(dump, /0000\.\.0004/);
+  assert.match(inspect(GoldenPrimitives, bytes.slice(0, 5)), /<truncated:/);
+  assert.match(inspect(GoldenPrimitives, Uint8Array.from([...bytes, 9, 9, 9])), /trailing 3 byte\(s\) ignored/);
+
+  const whenModel = defineModel({
+    name: 'InspectWhen',
+    fields: [
+      { name: 'Armed', order: 0, type: 'bool' },
+      { name: 'Yield', order: 1, type: 'int32', when: 'Armed' },
+      { name: 'Level', order: 2, type: 'int32', optional: true },
+    ],
+  });
+  assert.match(
+    inspect(whenModel, serialize(whenModel, { Armed: false, Yield: 42, Level: 7 })),
+    /\.Yield : <absent: When 'Armed' was not true>/,
+  );
+  assert.match(
+    inspect(whenModel, serialize(whenModel, { Armed: true, Yield: 42, Level: 7 }).slice(0, 5)),
+    /\.Level : <absent: end of input>/,
+  );
+  assert.match(inspect(GoldenBits, serialize(GoldenBits, { Kind: 3, Flags: 5 })), /bits 2\+3 of 8 \(Little\) = 5/);
+});
+
+test('async framing round-trips over 1-byte chunks and rejects truncation', async () => {
+  const chunks: Uint8Array[] = [];
+  const sink = (c: Uint8Array) => { chunks.push(c.slice()); };
+  await writeMessageAsync(sink, GoldenPrimitives, { A: 1, B: 2, C: 3, D: 4, E: 'x', F: true });
+  await writeMessageAsync(sink, GoldenPrimitives, { A: 5, B: 6, C: 7, D: 8, E: 'yy', F: false });
+  const all = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) { all.set(c, off); off += c.length; }
+  async function* oneByte(data: Uint8Array): AsyncGenerator<Uint8Array> {
+    for (let i = 0; i < data.length; i++) yield data.subarray(i, i + 1);
+  }
+  const got: unknown[] = [];
+  for await (const v of readMessagesAsync(oneByte(all), GoldenPrimitives)) got.push(v);
+  assert.deepEqual(got, [
+    { A: 1, B: 2, C: 3, D: 4, E: 'x', F: true },
+    { A: 5, B: 6, C: 7, D: 8, E: 'yy', F: false },
+  ]);
+  const first = await readMessageFrameAsync((async function* () { yield all; })());
+  assert.ok(first.length > 0);
+  await assert.rejects(async () => {
+    for await (const _ of readMessagesAsync(oneByte(all.slice(0, all.length - 2)), GoldenPrimitives)) { /* drain */ }
+  }, TruncatedInputError);
+});
+
+test('direct WireWriter/WireReader operations without a model', () => {
+  const writer = new WireWriter();
+  writer.writeInt32BigEndian(0x01020304);
+  writer.writeUInt16LittleEndian(0x0506);
+  writer.writeInt8(-5);
+  writer.writeStringU8('hi');
+  writer.writeStringU16('hé', 'big');
+  writer.writeStringU32('x', 'little');
+  writer.writeHalf(1.5);
+  const bytes = writer.toBytes();
+
+  const reader = new WireReader(bytes);
+  assert.equal(reader.readInt32BigEndian(), 0x01020304);
+  assert.equal(reader.readUInt16LittleEndian(), 0x0506);
+  assert.equal(reader.readInt8(), -5);
+  assert.equal(reader.readStringU8(), 'hi');
+  assert.equal(reader.readStringU16('big'), 'hé');
+  assert.equal(reader.readStringU32('little'), 'x');
+  assert.equal(reader.readHalf(), 1.5);
+  assert.equal(reader.atEnd, true);
+  assert.equal(reader.tryReadUInt8(), null);
+
+  // Endian pairs produce exactly the endian-parameter bytes.
+  const a = new WireWriter(); a.writeInt64BigEndian(9n); a.writeDoubleLittleEndian(2.5);
+  const b = new WireWriter(); b.writeInt64(9n, 'big'); b.writeDouble(2.5, 'little');
+  assert.deepEqual(a.toBytes(), b.toBytes());
+
+  // String caps mirror the .NET extensions.
+  assert.throws(() => new WireWriter().writeStringU8('x'.repeat(256)), /exceeds U8 max/);
+
+  // Cursor movement, alignment and try-reads.
+  const r2 = new WireReader(Uint8Array.from([1, 2, 3, 4, 5]));
+  assert.equal(r2.alignRead(4), 0);
+  r2.moveBy(1);
+  assert.equal(r2.alignRead(4), 3);
+  assert.equal(r2.tryReadBytes(2), null);
+  assert.equal(r2.position, 4);
+  r2.moveTo(0);
+  assert.deepEqual(r2.tryReadBytes(2), Uint8Array.from([1, 2]));
+  assert.throws(() => r2.moveTo(6), PointerOverflowError);
+  assert.throws(() => r2.moveBy(-3), PointerOverflowError);
+
+  const dest = new Uint8Array(4);
+  const r3 = new WireReader(Uint8Array.from([9, 8]));
+  assert.equal(r3.readInto(dest), 2);
+  assert.deepEqual(dest.subarray(0, 2), Uint8Array.from([9, 8]));
+  assert.throws(() => r3.readExactly(new Uint8Array(2)), /Cannot read 2 bytes at position 2 \(got 0\)/);
+
+  // Checksums over the whole stream; CRC-32C check value for "123456789".
+  const text = new TextEncoder().encode('123456789');
+  assert.equal(crc32(text), 0xcbf43926);
+  assert.equal(crc32c(text), 0xe3069283);
+  const r4 = new WireReader(text);
+  r4.skip(3);
+  assert.equal(r4.crc32(), 0xcbf43926);
+  assert.equal(r4.crc32C(), 0xe3069283);
+  assert.equal(r4.byteAt(0), 0x31);
+  assert.deepEqual([...new WireReader(text)], [...text]);
+});
+
+test('MutableStream/ImmutableStream/StreamBuilder mirror the .NET stream layer', () => {
+  const stream = createMutableStream();
+  stream.writeUInt32LittleEndian(0x11223344).writeStringU8('Ok');
+  assert.equal(stream.length, 7);
+  assert.equal(stream.position, 7);
+
+  // Writes overwrite at the cursor inside existing content, .NET-style.
+  stream.moveTo(0);
+  assert.equal(stream.readUInt32LittleEndian(), 0x11223344);
+  stream.moveTo(0).writeUInt16LittleEndian(0x5566);
+  assert.deepEqual(stream.toBytes().subarray(0, 2), Uint8Array.from([0x66, 0x55]));
+  assert.equal(stream.length, 7);
+
+  // fillWith overwrites all existing bytes and parks the cursor at the end.
+  stream.fillWith(0xee);
+  assert.deepEqual(stream.toBytes(), new Uint8Array(7).fill(0xee));
+  assert.equal(stream.position, 7);
+
+  // Clone is independent; slice yields a read-only stream.
+  const copy = stream.clone();
+  copy.moveTo(0).writeUInt8(1);
+  assert.equal(stream.byteAt(0), 0xee);
+  const slice = stream.slice(2, 2);
+  assert.ok(slice instanceof ImmutableStream);
+  assert.equal(slice.length, 2);
+  assert.equal(slice.readUInt8(), 0xee);
+  assert.ok(stream.equals(copy) === false);
+  assert.ok(stream.equals(stream.toBytes()));
+
+  // Builder: factories and consume-once build semantics.
+  const immutable = StreamBuilder.createImmutable(Uint8Array.from([7, 8]));
+  assert.ok(immutable instanceof ImmutableStream);
+  assert.equal(immutable.readUInt8(), 7);
+  const builder = StreamBuilder.getInstance().withContext(Uint8Array.from([1, 2, 3]));
+  const mutable = builder.buildMutableStream();
+  assert.ok(mutable instanceof MutableStream);
+  assert.equal(mutable.length, 3);
+  assert.equal(builder.buildMutableStream().length, 0); // context consumed
+  assert.throws(() => builder.buildImmutableStream(), ContextNullError);
+  assert.equal(createStreamBuilder().buildMutableStream().length, 0);
+  assert.equal(createImmutableStream(Uint8Array.from([4])).readUInt8(), 4);
+});
+
+test('writeObject/readObject/serializedSize operate on existing streams', () => {
+  const value = { A: 1, B: 2, C: 3, D: 4, E: 'x', F: true };
+  const stream = createMutableStream();
+  stream.writeUInt8(0xee); // model payload starts at offset 1
+  writeObject(stream, GoldenPrimitives, value);
+  assert.equal(serializedSize(GoldenPrimitives, value), serialize(GoldenPrimitives, value).length);
+  assert.equal(stream.toBytes().length, 1 + serializedSize(GoldenPrimitives, value));
+
+  stream.moveTo(1);
+  assert.deepEqual(readObject(stream, GoldenPrimitives), value);
+
+  const writer = new WireWriter();
+  writeObject(writer, GoldenPrimitives, value);
+  assert.deepEqual(writer.toBytes(), serialize(GoldenPrimitives, value));
+});
+
+test('BitPack packs and extracts fields least-significant-bit first', () => {
+  const packed = packUInt32([0b101, 3], [0b11, 2]);
+  assert.equal(packed, 0b11101);
+  assert.deepEqual(unpackUInt32(packed, 3, 2), [0b101, 0b11]);
+  assert.equal(getBits(packed, 3, 2), 0b11);
+  assert.equal(setBits(0, 4, 3, 0b101), 0b1010000);
+  assert.equal(maskUInt32(3), 0b111);
+  assert.equal(maskUInt32(32), 0xffffffff);
+  assert.equal(maskUInt64(64), (1n << 64n) - 1n);
+
+  // 0b101 in 3 bits is the signed value -3.
+  assert.equal(getSignedBits(0b101, 0, 3), -3);
+  assert.equal(setSignedBits(0, 0, 3, -3), 0b101);
+  assert.equal(getSignedBits64(0b101n, 0, 3), -3n);
+
+  const packed64 = packUInt64([5n, 3], [7n, 3]);
+  assert.equal(packed64, 61n);
+  assert.deepEqual(unpackUInt64(packed64, 3, 3), [5n, 7n]);
+  assert.equal(getBits64(setBits64(0n, 10, 4, 9n), 10, 4), 9n);
+
+  assert.throws(() => getBits(0, 31, 2), /offset \+ count/);
+  assert.throws(() => setBits(0, 0, 3, 8), /does not fit/);
+  assert.throws(() => packUInt32([1, 33]), /exceeds the 32-bit unit/);
+});
+
+test('bitwise helpers operate on number and bigint values', () => {
+  assert.equal(clearBit(0xff, 1), 0xfd);
+  assert.equal(setBit(0, 5), 32);
+  assert.equal(isBitSet(32, 5), true);
+  assert.equal(isBitSet(32, 4), false);
+  assert.equal(extractValue(0b110110, 2, 3), 0b101);
+  assert.equal(insertValue(0, 4, 0b11), 0b110000);
+  assert.equal(hasFlag(0b110, 0b100), true);
+  assert.equal(setFlag(0b100, 0b001), 0b101);
+  assert.equal(clearFlag(0b111, 0b010), 0b101);
+  assert.equal(setBit(0n, 40), 1n << 40n);
+  assert.equal(extractValue(0xffn << 8n, 8, 8), 0xffn);
+  assert.throws(() => clearBit(0, 32), /out of range/);
+  assert.throws(() => isBitSet(0n, 64), /out of range/);
+});
+
+test('generateChunks partitions buffers and streams', async () => {
+  const data = Uint8Array.from({ length: 10 }, (_, i) => i);
+  const chunks: MemoryChunk[] = [...generateChunks(4, data)];
+  assert.deepEqual(chunks.map((c) => c.position), [0, 4, 8]);
+  assert.deepEqual(chunks.map((c) => c.data.length), [4, 4, 2]);
+  assert.deepEqual(chunks[1].data, Uint8Array.from([4, 5, 6, 7]));
+  assert.throws(() => generateChunks(0, data), /Chunk size must be > 0/);
+
+  const streamed: MemoryChunk[] = [];
+  async function* bytes(): AsyncGenerator<number> {
+    for (const byte of data) yield byte;
+  }
+  for await (const chunk of generateChunksAsyncEnumerable(3, bytes())) streamed.push(chunk);
+  assert.deepEqual(streamed.map((c) => c.position), [0, 3, 6, 9]);
+  assert.deepEqual(streamed.flatMap((c) => [...c.data]), [...data]);
+
+  const collected = await generateChunksAsync(5, data);
+  assert.deepEqual(collected.map((c) => c.data.length), [5, 5]);
+});
+
+test('InteractivePointer enforces its boundaries', () => {
+  const pointer = new InteractivePointer(0, 3);
+  assert.equal(pointer.current, 0);
+  pointer.advance();
+  pointer.setOffset(2);
+  assert.equal(pointer.current, 3);
+  assert.throws(() => pointer.advance(), PointerOverflowError);
+  assert.throws(() => pointer.advance(), /has to be contained within the range of 0\.\.3/);
+  pointer.regress();
+  pointer.setPosition(0);
+  assert.equal(pointer.current, 0);
+  assert.throws(() => pointer.setBoundaries(2, 5), /will cause the value of 0 to overflow/);
+  pointer.setStartBoundary(0);
+  pointer.setStopBoundary(2);
+  assert.equal(pointer.stop, 2);
+  assert.throws(() => pointer.setOffset(3), PointerOverflowError);
+});
