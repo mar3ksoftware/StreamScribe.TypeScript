@@ -5,12 +5,12 @@
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mar3ksoftware/StreamScribe-TypeScript.git"
+    "url": "git+https://github.com/mar3ksoftware/StreamScribe.TypeScript.git"
   },
   "bugs": {
-    "url": "https://github.com/mar3ksoftware/StreamScribe-TypeScript/issues"
+    "url": "https://github.com/mar3ksoftware/StreamScribe.TypeScript/issues"
   },
-  "homepage": "https://github.com/mar3ksoftware/StreamScribe-TypeScript#readme",
+  "homepage": "https://github.com/mar3ksoftware/StreamScribe.TypeScript#readme",
   "author": "mar3ksoftware",
   "type": "module",
   "main": "./dist/src/index.js",

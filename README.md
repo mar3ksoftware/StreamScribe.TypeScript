@@ -1,5 +1,8 @@
 # StreamScribe for TypeScript
 
+[![CI](https://github.com/mar3ksoftware/StreamScribe.TypeScript/actions/workflows/test.yml/badge.svg)](https://github.com/mar3ksoftware/StreamScribe.TypeScript/actions/workflows/test.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE.txt)
+
 **Schema-driven binary serialization for TypeScript/JavaScript — byte-compatible with the .NET implementation.**
 
 Define a model once, then serialize plain objects to compact `Uint8Array`s and back.
@@ -826,7 +829,7 @@ Remaining by-platform-shape notes:
 
 ```sh
 npm install
-npm test        # builds with tsc (strict), then runs the golden-vector suite (node --test)
+npm test        # builds with tsc (strict), then runs the test suite against dist/ (node --test)
 ```
 
 Works with Node ≥ 18 and Bun ≥ 1.1 (zero runtime dependencies either way):
@@ -886,7 +889,8 @@ fixtures/golden/*.bin   frozen .NET wire vectors
 
 ## Part of the StreamScribe family
 
-This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET).
+This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
+developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
 Each language port lives in its own repository and package: `StreamScribe` on NuGet, this
 package (`@mar3ksoftware/streamscribe`) on npm. The wire format is shared and defined by
 the golden vectors; ports never change it independently. Python is next on the roadmap.
