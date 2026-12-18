@@ -8,6 +8,7 @@ export const DEFAULT_MAX_ARRAY_LENGTH = 1_000_000;
 /** Default maximum nested-model depth (ScribeSerializerOptions.MaxDepth). */
 export const DEFAULT_MAX_DEPTH = 64;
 
+/** A value does not conform to the wire format (FormatException in .NET). Base class of the other typed errors in this module. */
 export class ScribeFormatError extends Error {
   constructor(message: string) {
     super(message);

@@ -7,6 +7,7 @@ import { resolveEndian, type FieldDef, type ModelDef } from './types.js';
 import type { WireReader } from './reader.js';
 import type { WireWriter } from './writer.js';
 
+/** Packs a group of same-order bit fields into one 8/16/32/64-bit unit and writes it, range-checking each member. */
 export function writeBitGroup(writer: WireWriter, group: FieldDef[], value: Record<string, unknown>, model: ModelDef): void {
   const endian = resolveEndian(group[0], model);
   let maxEnd = 0;
@@ -45,6 +46,7 @@ export function writeBitGroup(writer: WireWriter, group: FieldDef[], value: Reco
   }
 }
 
+/** Reads one packed bit-field unit and distributes its members into `obj`, sign-extending signed members. */
 export function readBitGroup(reader: WireReader, group: FieldDef[], model: ModelDef, obj: Record<string, unknown>): void {
   const endian = resolveEndian(group[0], model);
   let maxEnd = 0;
@@ -75,6 +77,7 @@ export function readBitGroup(reader: WireReader, group: FieldDef[], model: Model
   }
 }
 
+/** Validates a bit-field member's offset/width and option combination, throwing `ScribeFormatError` when invalid. */
 export function validateBitField(field: FieldDef, modelName: string): void {
   const width = field.bitWidth ?? 0;
   const offset = field.bitOffset ?? 0;

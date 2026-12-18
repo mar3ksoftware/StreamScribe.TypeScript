@@ -58,6 +58,7 @@ bun add @mar3ksoftware/streamscribe
 - [API summary](#api-summary)
 - [Build and test](#build-and-test)
 - [Project layout](#project-layout)
+- [Part of the StreamScribe family](#part-of-the-streamscribe-family)
 - [License](#license)
 
 ## Quick start
@@ -649,9 +650,12 @@ serializes into a scratch buffer to measure — it allocates the payload once (u
 
 ### Framing a message stream
 
-Length-prefixed transport framing (WIRE-SPEC §14): `UInt32LE length + payload`,
-cap-checked on read (`maxArrayLength`); a clean EOF ends a stream, a truncated frame
-throws. This is the pipe you put on a socket between the [direct operations](#direct-stream-operations-no-models):
+Length-prefixed transport framing (WIRE-SPEC §14): `UInt32LE length + payload` by
+default, cap-checked on read (`maxArrayLength`); a clean EOF ends a stream, a truncated frame
+throws. The length prefix is configurable for byte-oriented transports whose frames carry
+1- or 2-byte lengths: pass a `FramingOptions` (`{ lengthPrefix: 'u8' | 'u16' | 'u32', endian }`)
+to the framing functions below — writers throw `ScribeFormatError` when a payload exceeds the
+selected prefix's maximum, and the default remains byte-identical. This is the pipe you put on a socket between the [direct operations](#direct-stream-operations-no-models):
 
 ```ts
 import { WireWriter, writeMessageFrame, readMessageFrames } from '@mar3ksoftware/streamscribe';
@@ -894,7 +898,9 @@ This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/S
 developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
 Each language port lives in its own repository: `StreamScribe` is published on NuGet;
 this package (`@mar3ksoftware/streamscribe`) is published on npm. The wire format is shared and defined by
-the golden vectors; ports never change it independently. Python is next on the roadmap.
+the golden vectors; ports never change it independently. Sibling ports: Python
+(`streamscribe` on PyPI) and Go ([StreamScribe.Go](https://github.com/mar3ksoftware/StreamScribe.Go),
+module `github.com/mar3ksoftware/streamscribe-go/v3`).
 
 ## License
 

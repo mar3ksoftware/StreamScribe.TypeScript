@@ -16,6 +16,7 @@ import type { WireWriter } from './writer.js';
 
 /** Synchronous Brotli codec (e.g. backed by node:zlib or a WASM build). */
 export interface BrotliCodec {
+  /** Compresses the data and returns the Brotli bytes. */
   compress(data: Uint8Array): Uint8Array;
   /** Must throw when the output would exceed maxOutputLength bytes. */
   decompress(data: Uint8Array, maxOutputLength: number): Uint8Array;

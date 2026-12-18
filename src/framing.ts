@@ -1,33 +1,122 @@
-// Message framing and tagged envelopes (WIRE-SPEC section 14): 4-byte
-// little-endian length-prefixed frames, and strictly-increasing
+// Message framing and tagged envelopes (WIRE-SPEC section 14): by default
+// 4-byte little-endian length-prefixed frames (configurable to 1- or 2-byte
+// prefixes via FramingOptions), and strictly-increasing
 // tag + length + payload envelopes for independently versioned fields.
 
 import { DEFAULT_MAX_ARRAY_LENGTH, ScribeFormatError, TruncatedInputError } from './errors.js';
 import { deserialize, serialize } from './model.js';
-import type { ModelDef, ScribeOptions } from './types.js';
+import type { Endian, ModelDef, ScribeOptions } from './types.js';
 import { WireReader } from './reader.js';
 import { WireWriter } from './writer.js';
 
-/** Writes one frame: UInt32LE payload length + payload. */
-export function writeMessageFrame(writer: WireWriter, payload: Uint8Array): void {
-  writer.writeUInt32(payload.length, 'little');
+/** Width of a frame's payload-length prefix. */
+export type FrameLengthPrefix = 'u8' | 'u16' | 'u32';
+
+/**
+ * Frame length-prefix options: the width and byte order of the payload-length
+ * prefix preceding each frame. The defaults (`u32`, little-endian) produce
+ * frames byte-identical to earlier releases; narrower widths embed frames in
+ * byte-oriented transports whose length fields are 1 or 2 bytes. Writers
+ * throw {@link ScribeFormatError} when a payload exceeds the prefix maximum.
+ */
+export interface FramingOptions {
+  /** Length prefix width: 'u8' (max 255 bytes), 'u16' (max 65,535) or 'u32'. Default 'u32'. */
+  lengthPrefix?: FrameLengthPrefix;
+  /** Byte order for 'u16'/'u32' prefixes ('u8' has none). Default 'little'. */
+  endian?: Endian;
+}
+
+interface ResolvedFraming {
+  prefix: FrameLengthPrefix;
+  endian: Endian;
+  headerSize: number;
+  maxPayload: number;
+}
+
+function resolveFraming(options?: FramingOptions): ResolvedFraming {
+  const prefix = options?.lengthPrefix ?? 'u32';
+  const endian = options?.endian ?? 'little';
+  return {
+    prefix,
+    endian,
+    headerSize: prefix === 'u8' ? 1 : prefix === 'u16' ? 2 : 4,
+    maxPayload: prefix === 'u8' ? 0xff : prefix === 'u16' ? 0xffff : 0xffffffff,
+  };
+}
+
+function checkFramePayloadLength(length: number, framing: ResolvedFraming): void {
+  if (length > framing.maxPayload) {
+    throw new ScribeFormatError(
+      `Frame payload is ${length} bytes, which exceeds the maximum of ${framing.maxPayload} bytes for a ${framing.prefix} length prefix. Use a wider lengthPrefix (FramingOptions).`,
+    );
+  }
+}
+
+function writeFrameLength(writer: WireWriter, length: number, framing: ResolvedFraming): void {
+  switch (framing.prefix) {
+    case 'u8':
+      writer.writeUInt8(length);
+      break;
+    case 'u16':
+      writer.writeUInt16(length, framing.endian);
+      break;
+    default:
+      writer.writeUInt32(length, framing.endian);
+      break;
+  }
+}
+
+function readFrameLength(reader: WireReader, framing: ResolvedFraming): number {
+  switch (framing.prefix) {
+    case 'u8':
+      return reader.readUInt8();
+    case 'u16':
+      return reader.readUInt16(framing.endian);
+    default:
+      return reader.readUInt32(framing.endian);
+  }
+}
+
+function decodeFrameLength(header: Uint8Array, framing: ResolvedFraming): number {
+  switch (framing.prefix) {
+    case 'u8':
+      return header[0];
+    case 'u16':
+      return framing.endian === 'big' ? (header[0] << 8) | header[1] : header[0] | (header[1] << 8);
+    default: {
+      const v = framing.endian === 'big'
+        ? (header[0] << 24) | (header[1] << 16) | (header[2] << 8) | header[3]
+        : header[0] | (header[1] << 8) | (header[2] << 16) | (header[3] << 24);
+      return v >>> 0;
+    }
+  }
+}
+
+/** Writes one frame: payload-length prefix (UInt32LE by default) + payload. */
+export function writeMessageFrame(writer: WireWriter, payload: Uint8Array, framing?: FramingOptions): void {
+  const resolved = resolveFraming(framing);
+  checkFramePayloadLength(payload.length, resolved);
+  writeFrameLength(writer, payload.length, resolved);
   writer.writeBytes(payload);
 }
 
 /**
  * Reads all frames until a clean end of input. Frame lengths are capped at
  * maxArrayLength (default 1,000,000); truncated headers/payloads throw.
+ * `framing` selects the length-prefix width/byte order (default UInt32LE).
  */
-export function readMessageFrames(bytes: Uint8Array, options?: ScribeOptions): Uint8Array[] {
+export function readMessageFrames(bytes: Uint8Array, options?: ScribeOptions, framing?: FramingOptions): Uint8Array[] {
+  const resolved = resolveFraming(framing);
   const reader = new WireReader(bytes, options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH);
   const frames: Uint8Array[] = [];
   while (!reader.atEnd) {
-    const length = reader.checkLength(reader.readUInt32('little'));
+    const length = reader.checkLength(readFrameLength(reader, resolved));
     frames.push(reader.readBytesExact(length));
   }
   return frames;
 }
 
+/** Options for tagged envelopes: which tags are returned/retired and the whole-message size cap. */
 export interface TaggedOptions {
   /** Tags that are known (returned); unknown tags are validated and skipped. Omit = return all. */
   knownTags?: Iterable<number>;
@@ -179,16 +268,15 @@ class ChunkReader {
   }
 
   /** Reads one frame, or null on clean end of input at a frame boundary. */
-  async readFrame(maxLength: number): Promise<Uint8Array | null> {
-    if (!(await this.fillUntil(4))) {
+  async readFrame(maxLength: number, framing: ResolvedFraming): Promise<Uint8Array | null> {
+    if (!(await this.fillUntil(framing.headerSize))) {
       if (this.buffered === 0) return null;
       throw new TruncatedInputError(
         `Truncated input: frame header ends after ${this.buffered} byte(s).`,
       );
     }
-    const header = await this.readExact(4, 'frame header');
-    const length = header[0] | (header[1] << 8) | (header[2] << 16) | (header[3] << 24);
-    const unsigned = length >>> 0;
+    const header = await this.readExact(framing.headerSize, 'frame header');
+    const unsigned = decodeFrameLength(header, framing);
     if (unsigned > maxLength) {
       throw new ScribeFormatError(`Length ${unsigned} exceeds the maximum of ${maxLength} (MaxArrayLength).`);
     }
@@ -201,9 +289,9 @@ class ChunkReader {
 }
 
 /** Writes one length-prefixed frame (payload bytes) to a chunk sink. */
-export async function writeMessageFrameAsync(sink: ChunkSink, payload: Uint8Array): Promise<void> {
+export async function writeMessageFrameAsync(sink: ChunkSink, payload: Uint8Array, framing?: FramingOptions): Promise<void> {
   const writer = new WireWriter();
-  writeMessageFrame(writer, payload);
+  writeMessageFrame(writer, payload, framing);
   await sink(writer.toBytes());
 }
 
@@ -213,18 +301,20 @@ export async function writeMessageAsync(
   model: ModelDef,
   value: object,
   options?: ScribeOptions,
+  framing?: FramingOptions,
 ): Promise<void> {
-  await writeMessageFrameAsync(sink, serialize(model, value, options));
+  await writeMessageFrameAsync(sink, serialize(model, value, options), framing);
 }
 
 /** Reads exactly one frame from a chunk source. Throws TruncatedInputError on clean EOF or truncation. */
 export async function readMessageFrameAsync(
   source: ChunkSource,
   options?: ScribeOptions,
+  framing?: FramingOptions,
 ): Promise<Uint8Array> {
   const reader = new ChunkReader(toAsyncIterator(source));
   try {
-    const frame = await reader.readFrame(options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH);
+    const frame = await reader.readFrame(options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH, resolveFraming(framing));
     if (frame === null) {
       throw new TruncatedInputError('Truncated input: stream ended before a frame header.');
     }
@@ -239,8 +329,9 @@ export async function readMessageAsync<T = Record<string, unknown>>(
   source: ChunkSource,
   model: ModelDef,
   options?: ScribeOptions,
+  framing?: FramingOptions,
 ): Promise<T> {
-  const payload = await readMessageFrameAsync(source, options);
+  const payload = await readMessageFrameAsync(source, options, framing);
   return deserialize<T>(model, payload, options);
 }
 
@@ -248,11 +339,13 @@ export async function readMessageAsync<T = Record<string, unknown>>(
 export async function* readMessageFramesAsync(
   source: ChunkSource,
   options?: ScribeOptions,
+  framing?: FramingOptions,
 ): AsyncGenerator<Uint8Array> {
   const reader = new ChunkReader(toAsyncIterator(source));
+  const resolved = resolveFraming(framing);
   try {
     for (;;) {
-      const frame = await reader.readFrame(options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH);
+      const frame = await reader.readFrame(options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH, resolved);
       if (frame === null) return;
       yield frame;
     }
@@ -266,8 +359,9 @@ export async function* readMessagesAsync<T = Record<string, unknown>>(
   source: ChunkSource,
   model: ModelDef,
   options?: ScribeOptions,
+  framing?: FramingOptions,
 ): AsyncGenerator<T> {
-  for await (const payload of readMessageFramesAsync(source, options)) {
+  for await (const payload of readMessageFramesAsync(source, options, framing)) {
     yield deserialize<T>(model, payload, options);
   }
 }

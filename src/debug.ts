@@ -393,6 +393,7 @@ class InspectWalk {
     return slice.length > MAX_INSPECT_HEX_BYTES ? hex + '…' : hex;
   }
 
+  /** Appends one inspected member line (offset span, path, description, optional preview and hex) to the report. */
   line(start: number, end: number, path: string, description: string, preview: string | null): void {
     if (this.capped) return;
     if (this.lines >= MAX_INSPECT_LINES) {
@@ -408,6 +409,7 @@ class InspectWalk {
     this.output += text + '\n';
   }
 
+  /** Appends a marker line to the inspection report. */
   marker(path: string, note: string): void {
     if (this.capped) return;
     if (this.lines >= MAX_INSPECT_LINES) {
@@ -419,6 +421,7 @@ class InspectWalk {
     this.output += `----..----  ${path} : <${note}>\n`;
   }
 
+  /** Walks a model/union plan at the current offset, appending inspected entries and advancing the cursor. */
   plan(plan: PlanLike, path: string, depth: number): void {
     if (depth > this.options.maxDepth) {
       throw new FatalInspectError(

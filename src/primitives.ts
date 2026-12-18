@@ -7,6 +7,7 @@ import type { Endian, ScalarType, TypeOptions } from './types.js';
 import type { WireReader } from './reader.js';
 import type { WireWriter } from './writer.js';
 
+/** Coerces a `number`/`bigint` field value to a safe-range JS number, throwing `ScribeFormatError` otherwise. */
 export function toNumberValue(value: unknown, label: string): number {
   if (typeof value === 'bigint') {
     if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
@@ -20,6 +21,7 @@ export function toNumberValue(value: unknown, label: string): number {
   return value;
 }
 
+/** Validates that a 64-bit field value is a `number` or `bigint` and returns it unchanged. */
 export function toBigValue(value: unknown, label: string): bigint | number {
   if (typeof value === 'bigint' || typeof value === 'number') return value;
   throw new ScribeFormatError(`${label} expects a number or bigint value, got ${typeof value}.`);
@@ -27,10 +29,12 @@ export function toBigValue(value: unknown, label: string): bigint | number {
 
 const SIGNED_SCALARS: ReadonlySet<string> = new Set(['sbyte', 'int16', 'int32', 'int64']);
 
+/** Whether a scalar type name is one of the signed integer kinds. */
 export function isSignedScalar(type: string): boolean {
   return SIGNED_SCALARS.has(type);
 }
 
+/** Whether a scalar type name is an integral kind (the only kinds that accept an integer `format`). */
 export function isIntegralScalar(type: string): boolean {
   return (
     type === 'byte' || type === 'sbyte' || type === 'int16' || type === 'uint16' ||
@@ -38,6 +42,7 @@ export function isIntegralScalar(type: string): boolean {
   );
 }
 
+/** The scalar kind a type encodes as (the enum underlying kind for enum types). */
 export function underlyingOf(t: TypeOptions): ScalarType {
   return t.type === 'enum' ? (t.enumType?.underlying as ScalarType) : (t.type as ScalarType);
 }
@@ -46,6 +51,7 @@ export function underlyingOf(t: TypeOptions): ScalarType {
 // Primitive write/read (supports ScribeFormat on integral types)
 // ---------------------------------------------------------------------------
 
+/** Writes one scalar (or formatted-integer) value according to its type options. */
 export function writePrimitive(writer: WireWriter, t: TypeOptions, value: unknown, endian: Endian): void {
   const scalar = underlyingOf(t);
   const format = t.format ?? 'default';
@@ -122,6 +128,7 @@ export function writePrimitive(writer: WireWriter, t: TypeOptions, value: unknow
   }
 }
 
+/** Reads one scalar (or formatted-integer) value written by `writePrimitive`. */
 export function readPrimitive(reader: WireReader, t: TypeOptions, endian: Endian): unknown {
   const scalar = underlyingOf(t);
   const format = t.format ?? 'default';
@@ -165,6 +172,7 @@ export function readPrimitive(reader: WireReader, t: TypeOptions, endian: Endian
   }
 }
 
+/** The CLR-style default for a member type, used for absent `when`-gated and trailing optional members. */
 export function defaultValueFor(t: TypeOptions): unknown {
   switch (t.type) {
     case 'bool': return false;
@@ -197,6 +205,7 @@ export function defaultValueFor(t: TypeOptions): unknown {
 }
 
 
+/** Coerces a bit-field value to `bigint`, throwing `ScribeFormatError` for non-integer values. */
 export function toBigIntField(value: unknown, label: string): bigint {
   if (typeof value === 'bigint') return value;
   if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value);

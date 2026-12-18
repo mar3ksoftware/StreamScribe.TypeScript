@@ -87,7 +87,9 @@ export interface ConverterContext {
 export interface Converter {
   /** Stable converter name used by layout hashing (built-ins carry their .NET type names). */
   name?: string;
+  /** Serializes a member value (owns the member's bytes completely). */
   write(writer: WireWriter, value: unknown, ctx: ConverterContext): void;
+  /** Deserializes a member value previously written by `write`. */
   read(reader: WireReader, ctx: ConverterContext): unknown;
 }
 
@@ -164,7 +166,9 @@ export interface CodecContext {
  * engine (keeps the typed codec and the model walker decoupled).
  */
 export interface ModelHooks {
+  /** Writes a nested model value (supplied by the model engine). */
   writeModel(writer: WireWriter, model: ModelDef, value: Record<string, unknown>, ctx: CodecContext): void;
+  /** Reads a nested model value (supplied by the model engine). */
   readModel(reader: WireReader, model: ModelDef, ctx: CodecContext): Record<string, unknown>;
 }
 

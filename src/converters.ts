@@ -9,9 +9,11 @@ import type { WireWriter } from './writer.js';
 /** Built-in converter: IEEE CRC32 of all preceding bytes, stored as uint32. */
 export const crc32Converter: Converter = {
   name: 'StreamScribe.Serialization.ScribeCrc32Converter',
+  /** Writes the CRC32 of all preceding bytes as a uint32. */
   write(writer: WireWriter, _value: unknown, ctx: ConverterContext): void {
     writer.writeUInt32(crc32(writer.bytesSoFar()), ctx.endian);
   },
+  /** Verifies the stored CRC32 against the preceding bytes and returns it (throws `ScribeFormatError` on mismatch). */
   read(reader: WireReader, ctx: ConverterContext): unknown {
     const computed = crc32(reader.bytesSoFar()); // preceding bytes only: before reading the stored value
     const stored = reader.readUInt32(ctx.endian);

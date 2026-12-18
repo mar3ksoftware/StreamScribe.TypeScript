@@ -25,11 +25,17 @@ function asUint8Array(value: unknown, label: string): Uint8Array {
   throw new ScribeFormatError(`${label} expects a Uint8Array, got ${typeof value}.`);
 }
 
+/** Defaults a member inherits when it does not specify its own: byte order and string/bytes/collection length prefix. */
 export interface TypedEnv {
   endian: Endian;
   prefix: LengthPrefix;
 }
 
+/**
+ * Writes one typed value (scalar, string, bytes, array, model, union, or
+ * custom-converted) according to its type options. Internal workhorse
+ * behind model serialization; most callers want `serialize` instead.
+ */
 export function writeTyped(
   writer: WireWriter,
   t: TypeOptions,
@@ -144,6 +150,10 @@ function writeFramedPayload(
   writer.writeBytes(payload);
 }
 
+/**
+ * Reads one typed value written by `writeTyped`. Internal workhorse behind
+ * model deserialization; most callers want `deserialize` instead.
+ */
 export function readTyped(
   reader: WireReader,
   t: TypeOptions,

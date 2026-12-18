@@ -15,6 +15,11 @@ import { guidFromBytes } from './guid.js';
 import { decodeText } from './text.js';
 import { HOST_ENDIAN, isLittleEndian, type Endian, type LengthPrefix } from './types.js';
 
+/**
+ * Low-level cursor reader over a `Uint8Array` (the two-object style
+ * counterpart of `ImmutableStream`). Reads are bounds-checked and throw
+ * `TruncatedInputError` when the input ends early.
+ */
 export class WireReader {
   private readonly view: DataView;
   private pos = 0;
@@ -26,10 +31,12 @@ export class WireReader {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
+  /** Total bytes in the underlying buffer. */
   get length(): number {
     return this.bytes.length;
   }
 
+  /** Current read cursor position. */
   get position(): number {
     return this.pos;
   }
@@ -39,10 +46,12 @@ export class WireReader {
     this.moveTo(value);
   }
 
+  /** Bytes remaining from the cursor to the end. */
   get remaining(): number {
     return this.bytes.length - this.pos;
   }
 
+  /** Whether the read cursor has reached the end. */
   get atEnd(): boolean {
     return this.pos >= this.bytes.length;
   }
@@ -60,6 +69,7 @@ export class WireReader {
     }
   }
 
+  /** Skips `count` bytes, throwing `TruncatedInputError` past the end. */
   skip(count: number): void {
     this.need(count);
     this.pos += count;
@@ -208,10 +218,12 @@ export class WireReader {
     yield* this.bytes;
   }
 
+  /** Reads exactly `count` bytes. */
   readFixedBytes(count: number): Uint8Array {
     return this.readBytesExact(count);
   }
 
+  /** Reads an unsigned 8-bit integer (byte). */
   readUInt8(): number {
     this.need(1);
     return this.view.getUint8(this.pos++);
@@ -223,10 +235,12 @@ export class WireReader {
     return b < 0x80 ? b : b - 0x100;
   }
 
+  /** Reads a boolean. */
   readBoolean(): boolean {
     return this.readUInt8() !== 0;
   }
 
+  /** Reads a signed 16-bit integer. */
   readInt16(endian: Endian = 'little'): number {
     this.need(2);
     const v = this.view.getInt16(this.pos, isLittleEndian(endian));
@@ -234,6 +248,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads an unsigned 16-bit integer. */
   readUInt16(endian: Endian = 'little'): number {
     this.need(2);
     const v = this.view.getUint16(this.pos, isLittleEndian(endian));
@@ -241,10 +256,12 @@ export class WireReader {
     return v;
   }
 
+  /** Reads a UTF-16 code unit (char). */
   readCharCodeUnit(endian: Endian = 'little'): number {
     return this.readUInt16(endian);
   }
 
+  /** Reads a signed 32-bit integer. */
   readInt32(endian: Endian = 'little'): number {
     this.need(4);
     const v = this.view.getInt32(this.pos, isLittleEndian(endian));
@@ -252,6 +269,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads an unsigned 32-bit integer. */
   readUInt32(endian: Endian = 'little'): number {
     this.need(4);
     const v = this.view.getUint32(this.pos, isLittleEndian(endian));
@@ -259,6 +277,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads a signed 64-bit integer. */
   readInt64(endian: Endian = 'little'): bigint {
     this.need(8);
     const v = this.view.getBigInt64(this.pos, isLittleEndian(endian));
@@ -266,6 +285,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads an unsigned 64-bit integer. */
   readUInt64(endian: Endian = 'little'): bigint {
     this.need(8);
     const v = this.view.getBigUint64(this.pos, isLittleEndian(endian));
@@ -273,6 +293,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads a 32-bit float. */
   readSingle(endian: Endian = 'little'): number {
     this.need(4);
     const v = this.view.getFloat32(this.pos, isLittleEndian(endian));
@@ -280,6 +301,7 @@ export class WireReader {
     return v;
   }
 
+  /** Reads a 64-bit float. */
   readDouble(endian: Endian = 'little'): number {
     this.need(8);
     const v = this.view.getFloat64(this.pos, isLittleEndian(endian));
@@ -287,10 +309,12 @@ export class WireReader {
     return v;
   }
 
+  /** Reads a half-precision float. */
   readFloat16(endian: Endian = 'little'): number {
     return float16FromBits(this.readUInt16(endian));
   }
 
+  /** Reads an unsigned 24-bit integer. */
   readUInt24(endian: Endian = 'little'): number {
     this.need(3);
     const p = this.pos;
@@ -301,11 +325,13 @@ export class WireReader {
     return this.view.getUint8(p + 2) | (this.view.getUint8(p + 1) << 8) | (this.view.getUint8(p) << 16);
   }
 
+  /** Reads a signed 24-bit integer. */
   readInt24(endian: Endian = 'little'): number {
     const v = this.readUInt24(endian);
     return v & 0x800000 ? v - 0x1000000 : v;
   }
 
+  /** Reads an unsigned 48-bit integer. */
   readUInt48(endian: Endian = 'little'): number {
     this.need(6);
     let v = 0n;
@@ -317,6 +343,7 @@ export class WireReader {
     return Number(v);
   }
 
+  /** Reads a signed 48-bit integer. */
   readInt48(endian: Endian = 'little'): number {
     const v = this.readUInt48(endian);
     return v >= 2 ** 47 ? v - 2 ** 48 : v;
@@ -391,10 +418,12 @@ export class WireReader {
     return count;
   }
 
+  /** Reads a GUID. */
   readGuid(): string {
     return guidFromBytes(this.readBytesExact(16));
   }
 
+  /** Reads a decimal value. */
   readDecimal(endian: Endian = 'little'): string {
     const words = [this.readInt32(endian), this.readInt32(endian), this.readInt32(endian), this.readInt32(endian)];
     return decimalFromBits(words);
@@ -410,6 +439,7 @@ export class WireReader {
     return this.readInt64(endian);
   }
 
+  /** Reads a datetime-offset value. */
   readDateTimeOffset(endian: Endian = 'little'): { ticks: bigint; offsetMinutes: number } {
     const ticks = this.readInt64(endian);
     const offsetMinutes = this.readInt16(endian);
@@ -451,29 +481,53 @@ export class WireReader {
     return len === 0 ? '' : decodeText(this.readBytesExact(len), 'utf8', endian);
   }
 
+  /** Reads a signed 16-bit integer in big-endian byte order. */
   readInt16BigEndian(): number { return this.readInt16('big'); }
+  /** Reads a signed 16-bit integer in little-endian byte order. */
   readInt16LittleEndian(): number { return this.readInt16('little'); }
+  /** Reads an unsigned 16-bit integer in big-endian byte order. */
   readUInt16BigEndian(): number { return this.readUInt16('big'); }
+  /** Reads an unsigned 16-bit integer in little-endian byte order. */
   readUInt16LittleEndian(): number { return this.readUInt16('little'); }
+  /** Reads a signed 32-bit integer in big-endian byte order. */
   readInt32BigEndian(): number { return this.readInt32('big'); }
+  /** Reads a signed 32-bit integer in little-endian byte order. */
   readInt32LittleEndian(): number { return this.readInt32('little'); }
+  /** Reads an unsigned 32-bit integer in big-endian byte order. */
   readUInt32BigEndian(): number { return this.readUInt32('big'); }
+  /** Reads an unsigned 32-bit integer in little-endian byte order. */
   readUInt32LittleEndian(): number { return this.readUInt32('little'); }
+  /** Reads a signed 64-bit integer in big-endian byte order. */
   readInt64BigEndian(): bigint { return this.readInt64('big'); }
+  /** Reads a signed 64-bit integer in little-endian byte order. */
   readInt64LittleEndian(): bigint { return this.readInt64('little'); }
+  /** Reads an unsigned 64-bit integer in big-endian byte order. */
   readUInt64BigEndian(): bigint { return this.readUInt64('big'); }
+  /** Reads an unsigned 64-bit integer in little-endian byte order. */
   readUInt64LittleEndian(): bigint { return this.readUInt64('little'); }
+  /** Reads a 32-bit float in big-endian byte order. */
   readSingleBigEndian(): number { return this.readSingle('big'); }
+  /** Reads a 32-bit float in little-endian byte order. */
   readSingleLittleEndian(): number { return this.readSingle('little'); }
+  /** Reads a 64-bit float in big-endian byte order. */
   readDoubleBigEndian(): number { return this.readDouble('big'); }
+  /** Reads a 64-bit float in little-endian byte order. */
   readDoubleLittleEndian(): number { return this.readDouble('little'); }
 
+  /** Reads a signed 16-bit integer in host byte order. */
   readInt16Native(): number { return this.readInt16(HOST_ENDIAN); }
+  /** Reads an unsigned 16-bit integer in host byte order. */
   readUInt16Native(): number { return this.readUInt16(HOST_ENDIAN); }
+  /** Reads a signed 32-bit integer in host byte order. */
   readInt32Native(): number { return this.readInt32(HOST_ENDIAN); }
+  /** Reads an unsigned 32-bit integer in host byte order. */
   readUInt32Native(): number { return this.readUInt32(HOST_ENDIAN); }
+  /** Reads a signed 64-bit integer in host byte order. */
   readInt64Native(): bigint { return this.readInt64(HOST_ENDIAN); }
+  /** Reads an unsigned 64-bit integer in host byte order. */
   readUInt64Native(): bigint { return this.readUInt64(HOST_ENDIAN); }
+  /** Reads a 32-bit float in host byte order. */
   readSingleNative(): number { return this.readSingle(HOST_ENDIAN); }
+  /** Reads a 64-bit float in host byte order. */
   readDoubleNative(): number { return this.readDouble(HOST_ENDIAN); }
 }

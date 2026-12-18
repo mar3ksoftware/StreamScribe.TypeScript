@@ -353,6 +353,45 @@ test('message framing round-trips and truncated frames throw', () => {
   assert.throws(() => readMessageFrames(Uint8Array.of(5, 0, 0, 0, 1)), TruncatedInputError);
 });
 
+test('framing length prefix is configurable (u8/u16, both endians) with overflow guards', async () => {
+  // U8: one-byte header, sync round-trip.
+  const w8 = new WireWriter();
+  writeMessageFrame(w8, Uint8Array.of(1, 2, 3), { lengthPrefix: 'u8' });
+  assert.deepEqual([...w8.toBytes()], [3, 1, 2, 3]);
+  assert.deepEqual([...readMessageFrames(w8.toBytes(), undefined, { lengthPrefix: 'u8' })[0]], [1, 2, 3]);
+  assert.throws(() => writeMessageFrame(new WireWriter(), new Uint8Array(300), { lengthPrefix: 'u8' }), ScribeFormatError);
+
+  // U16 big-endian: 300-byte payload survives (header 0x01 0x2C), 70,000 does not.
+  const w16 = new WireWriter();
+  const payload300 = new Uint8Array(300).fill(7);
+  writeMessageFrame(w16, payload300, { lengthPrefix: 'u16', endian: 'big' });
+  const b16 = w16.toBytes();
+  assert.deepEqual([b16[0], b16[1]], [0x01, 0x2c]);
+  assert.deepEqual([...readMessageFrames(b16, undefined, { lengthPrefix: 'u16', endian: 'big' })[0]], [...payload300]);
+  assert.throws(() => writeMessageFrame(new WireWriter(), new Uint8Array(70_000), { lengthPrefix: 'u16' }), ScribeFormatError);
+
+  // U16 little-endian async model round-trip through 1-byte chunks.
+  const framing = { lengthPrefix: 'u16', endian: 'little' } as const;
+  const chunks: Uint8Array[] = [];
+  const sink = (c: Uint8Array) => { chunks.push(c.slice()); };
+  await writeMessageAsync(sink, GoldenPrimitives, { A: 1, B: 2, C: 3, D: 4, E: 'x', F: true }, undefined, framing);
+  const all = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) { all.set(c, off); off += c.length; }
+  async function* oneByte(data: Uint8Array): AsyncGenerator<Uint8Array> {
+    for (let i = 0; i < data.length; i++) yield data.subarray(i, i + 1);
+  }
+  const got: unknown[] = [];
+  for await (const v of readMessagesAsync(oneByte(all), GoldenPrimitives, undefined, framing)) got.push(v);
+  assert.deepEqual(got, [{ A: 1, B: 2, C: 3, D: 4, E: 'x', F: true }]);
+
+  // Truncated U16 header (single byte then EOF) throws.
+  await assert.rejects(
+    () => readMessageFrameAsync((async function* () { yield Uint8Array.of(1); })(), undefined, { lengthPrefix: 'u16' }),
+    TruncatedInputError,
+  );
+});
+
 test('tagged envelopes sort, skip unknown/reserved and reject tag 0', () => {
   const bytes = writeTagged([
     [7, Uint8Array.of(9)],

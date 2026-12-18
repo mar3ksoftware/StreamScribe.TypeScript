@@ -143,6 +143,7 @@ function writeField(
   if ((field.padAfter ?? 0) > 0) writer.writePadding(field.padAfter!);
 }
 
+/** Writes a whole model value to a writer (depth-checked against the codec context). Most callers want `serialize` or `writeObject`. */
 export function writeModel(writer: WireWriter, model: ModelDef, value: Record<string, unknown>, ctx: CodecContext): void {
   if (ctx.depth > ctx.options.maxDepth) {
     throw new ScribeFormatError(`Model '${model.name}' exceeds the maximum nesting depth of ${ctx.options.maxDepth}.`);
@@ -194,6 +195,7 @@ export function serializedSize(model: ModelDef, value: object, options?: ScribeO
   return serialize(model, value, options).length;
 }
 
+/** Reads a whole model value from a reader (depth-checked). Most callers want `deserialize` or `readObject`. */
 export function readModel(reader: WireReader, model: ModelDef, ctx: CodecContext): Record<string, unknown> {
   if (ctx.depth > ctx.options.maxDepth) {
     throw new ScribeFormatError(`Model '${model.name}' exceeds the maximum nesting depth of ${ctx.options.maxDepth}.`);

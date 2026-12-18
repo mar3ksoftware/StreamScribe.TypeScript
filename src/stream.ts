@@ -70,6 +70,7 @@ export class MutableStream {
     return this.len - this.pos;
   }
 
+  /** Whether the cursor has reached the end of the buffer. */
   get atEnd(): boolean {
     return this.pos >= this.len;
   }
@@ -223,163 +224,286 @@ export class MutableStream {
 
   // -- writes (fluent: every method returns this) ------------------------------
 
+  /** Writes raw bytes at the cursor. */
   writeBytes(bytes: ArrayLike<number>): this { return this.writeWith((w) => w.writeBytes(bytes)); }
+  /** Writes bytes from a span at the cursor. */
   writeSpan(bytes: ArrayLike<number>): this { return this.writeWith((w) => w.writeSpan(bytes)); }
+  /** Writes bytes, requiring exactly `fixedLength` of them. */
   writeFixedBytes(bytes: ArrayLike<number>, fixedLength: number): this {
     return this.writeWith((w) => w.writeFixedBytes(bytes, fixedLength));
   }
+  /** Writes `count` padding bytes filled with `fill` (default 0). */
   writePadding(count: number, fill = 0): this { return this.writeWith((w) => w.writePadding(count, fill)); }
+  /** Writes an unsigned 8-bit integer (byte) at the cursor. */
   writeUInt8(value: number): this { return this.writeWith((w) => w.writeUInt8(value)); }
+  /** Writes a signed 8-bit integer at the cursor. */
   writeInt8(value: number): this { return this.writeWith((w) => w.writeInt8(value)); }
+  /** Writes a boolean at the cursor. */
   writeBoolean(value: boolean): this { return this.writeWith((w) => w.writeBoolean(value)); }
+  /** Writes a signed 16-bit integer at the cursor. */
   writeInt16(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeInt16(value, endian)); }
+  /** Writes an unsigned 16-bit integer at the cursor. */
   writeUInt16(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeUInt16(value, endian)); }
+  /** Writes a UTF-16 code unit (char) at the cursor. */
   writeCharCodeUnit(value: number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeCharCodeUnit(value, endian));
   }
+  /** Writes a signed 32-bit integer at the cursor. */
   writeInt32(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeInt32(value, endian)); }
+  /** Writes an unsigned 32-bit integer at the cursor. */
   writeUInt32(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeUInt32(value, endian)); }
+  /** Writes a signed 64-bit integer at the cursor. */
   writeInt64(value: bigint | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeInt64(value, endian));
   }
+  /** Writes an unsigned 64-bit integer at the cursor. */
   writeUInt64(value: bigint | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeUInt64(value, endian));
   }
+  /** Writes a 32-bit float at the cursor. */
   writeSingle(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeSingle(value, endian)); }
+  /** Writes a 64-bit float at the cursor. */
   writeDouble(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeDouble(value, endian)); }
+  /** Writes a half-precision float at the cursor. */
   writeFloat16(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeFloat16(value, endian)); }
+  /** Writes a half-precision float at the cursor. */
   writeHalf(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeHalf(value, endian)); }
+  /** Writes an unsigned 24-bit integer at the cursor. */
   writeUInt24(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeUInt24(value, endian)); }
+  /** Writes a signed 24-bit integer at the cursor. */
   writeInt24(value: number, endian: Endian = 'little'): this { return this.writeWith((w) => w.writeInt24(value, endian)); }
+  /** Writes an unsigned 48-bit integer at the cursor. */
   writeUInt48(value: bigint | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeUInt48(value, endian));
   }
+  /** Writes a signed 48-bit integer at the cursor. */
   writeInt48(value: bigint | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeInt48(value, endian));
   }
+  /** Writes an unsigned LEB128 varint (VarUInt32) at the cursor. */
   writeVarUInt32(value: number): this { return this.writeWith((w) => w.writeVarUInt32(value)); }
+  /** Writes a zigzag varint (VarInt32) at the cursor. */
   writeVarInt32(value: number): this { return this.writeWith((w) => w.writeVarInt32(value)); }
+  /** Writes a seven-bit-encoded integer at the cursor. */
   writeSevenBitEncodedInt(value: number): this { return this.writeWith((w) => w.writeSevenBitEncodedInt(value)); }
+  /** Writes a length prefix at the cursor. */
   writeLengthPrefix(count: number, prefix: LengthPrefix, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeLengthPrefix(count, prefix, endian));
   }
+  /** Writes a GUID at the cursor. */
   writeGuid(value: string): this { return this.writeWith((w) => w.writeGuid(value)); }
+  /** Writes a decimal value at the cursor. */
   writeDecimal(value: string | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeDecimal(value, endian));
   }
+  /** Writes a datetime (Unix milliseconds) at the cursor. */
   writeDateTime(value: Date, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeDateTime(value, endian));
   }
+  /** Writes a UTC datetime (Unix milliseconds) at the cursor. */
   writeDateTimeUtc(value: Date, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeDateTimeUtc(value, endian));
   }
+  /** Writes a timespan (in .NET ticks) at the cursor. */
   writeTimeSpan(ticks: bigint | number, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeTimeSpan(ticks, endian));
   }
+  /** Writes a datetime-offset value at the cursor. */
   writeDateTimeOffset(value: { ticks: bigint | number; offsetMinutes: number }, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeDateTimeOffset(value, endian));
   }
+  /** Writes a U8-length-prefixed string at the cursor. */
   writeStringU8(value: string): this { return this.writeWith((w) => w.writeStringU8(value)); }
+  /** Writes a U16-length-prefixed string at the cursor. */
   writeStringU16(value: string, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeStringU16(value, endian));
   }
+  /** Writes a U32-length-prefixed string at the cursor. */
   writeStringU32(value: string, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeStringU32(value, endian));
   }
+  /** Writes a signed 16-bit integer in big-endian byte order at the cursor. */
   writeInt16BigEndian(value: number): this { return this.writeWith((w) => w.writeInt16BigEndian(value)); }
+  /** Writes a signed 16-bit integer in little-endian byte order at the cursor. */
   writeInt16LittleEndian(value: number): this { return this.writeWith((w) => w.writeInt16LittleEndian(value)); }
+  /** Writes an unsigned 16-bit integer in big-endian byte order at the cursor. */
   writeUInt16BigEndian(value: number): this { return this.writeWith((w) => w.writeUInt16BigEndian(value)); }
+  /** Writes an unsigned 16-bit integer in little-endian byte order at the cursor. */
   writeUInt16LittleEndian(value: number): this { return this.writeWith((w) => w.writeUInt16LittleEndian(value)); }
+  /** Writes a signed 32-bit integer in big-endian byte order at the cursor. */
   writeInt32BigEndian(value: number): this { return this.writeWith((w) => w.writeInt32BigEndian(value)); }
+  /** Writes a signed 32-bit integer in little-endian byte order at the cursor. */
   writeInt32LittleEndian(value: number): this { return this.writeWith((w) => w.writeInt32LittleEndian(value)); }
+  /** Writes an unsigned 32-bit integer in big-endian byte order at the cursor. */
   writeUInt32BigEndian(value: number): this { return this.writeWith((w) => w.writeUInt32BigEndian(value)); }
+  /** Writes an unsigned 32-bit integer in little-endian byte order at the cursor. */
   writeUInt32LittleEndian(value: number): this { return this.writeWith((w) => w.writeUInt32LittleEndian(value)); }
+  /** Writes a signed 64-bit integer in big-endian byte order at the cursor. */
   writeInt64BigEndian(value: bigint | number): this { return this.writeWith((w) => w.writeInt64BigEndian(value)); }
+  /** Writes a signed 64-bit integer in little-endian byte order at the cursor. */
   writeInt64LittleEndian(value: bigint | number): this { return this.writeWith((w) => w.writeInt64LittleEndian(value)); }
+  /** Writes an unsigned 64-bit integer in big-endian byte order at the cursor. */
   writeUInt64BigEndian(value: bigint | number): this { return this.writeWith((w) => w.writeUInt64BigEndian(value)); }
+  /** Writes an unsigned 64-bit integer in little-endian byte order at the cursor. */
   writeUInt64LittleEndian(value: bigint | number): this { return this.writeWith((w) => w.writeUInt64LittleEndian(value)); }
+  /** Writes a 32-bit float in big-endian byte order at the cursor. */
   writeSingleBigEndian(value: number): this { return this.writeWith((w) => w.writeSingleBigEndian(value)); }
+  /** Writes a 32-bit float in little-endian byte order at the cursor. */
   writeSingleLittleEndian(value: number): this { return this.writeWith((w) => w.writeSingleLittleEndian(value)); }
+  /** Writes a 64-bit float in big-endian byte order at the cursor. */
   writeDoubleBigEndian(value: number): this { return this.writeWith((w) => w.writeDoubleBigEndian(value)); }
+  /** Writes a 64-bit float in little-endian byte order at the cursor. */
   writeDoubleLittleEndian(value: number): this { return this.writeWith((w) => w.writeDoubleLittleEndian(value)); }
+  /** Writes a signed 16-bit integer in host byte order at the cursor. */
   writeInt16Native(value: number): this { return this.writeWith((w) => w.writeInt16Native(value)); }
+  /** Writes an unsigned 16-bit integer in host byte order at the cursor. */
   writeUInt16Native(value: number): this { return this.writeWith((w) => w.writeUInt16Native(value)); }
+  /** Writes a signed 32-bit integer in host byte order at the cursor. */
   writeInt32Native(value: number): this { return this.writeWith((w) => w.writeInt32Native(value)); }
+  /** Writes an unsigned 32-bit integer in host byte order at the cursor. */
   writeUInt32Native(value: number): this { return this.writeWith((w) => w.writeUInt32Native(value)); }
+  /** Writes a signed 64-bit integer in host byte order at the cursor. */
   writeInt64Native(value: bigint | number): this { return this.writeWith((w) => w.writeInt64Native(value)); }
+  /** Writes an unsigned 64-bit integer in host byte order at the cursor. */
   writeUInt64Native(value: bigint | number): this { return this.writeWith((w) => w.writeUInt64Native(value)); }
+  /** Writes a 32-bit float in host byte order at the cursor. */
   writeSingleNative(value: number): this { return this.writeWith((w) => w.writeSingleNative(value)); }
+  /** Writes a 64-bit float in host byte order at the cursor. */
   writeDoubleNative(value: number): this { return this.writeWith((w) => w.writeDoubleNative(value)); }
 
   // -- reads -------------------------------------------------------------------
 
+  /** Reads raw bytes at the cursor. */
   readBytes(count: number): Uint8Array { return this.readWith((r) => r.readBytes(count)); }
+  /** Reads exactly `count` bytes or throws `TruncatedInputError`. */
   readBytesExact(count: number): Uint8Array { return this.readWith((r) => r.readBytesExact(count)); }
+  /** Reads `count` bytes. */
   readBytesMemory(count: number): Uint8Array { return this.readWith((r) => r.readBytesMemory(count)); }
+  /** Reads exactly `count` bytes. */
   readFixedBytes(count: number): Uint8Array { return this.readWith((r) => r.readFixedBytes(count)); }
+  /** Tries to read an unsigned 8-bit integer (byte) at the cursor; returns null instead of throwing when too few bytes remain. */
   tryReadUInt8(): number | null { return this.readWith((r) => r.tryReadUInt8()); }
+  /** Tries to read raw bytes at the cursor; returns null instead of throwing when too few bytes remain. */
   tryReadBytes(count: number): Uint8Array | null { return this.readWith((r) => r.tryReadBytes(count)); }
+  /** Reads as many bytes as fit into `destination`, returning the count copied. */
   readInto(destination: Uint8Array): number { return this.readWith((r) => r.readInto(destination)); }
+  /** Reads exactly `destination.length` bytes into `destination`, throwing `TruncatedInputError` on short input. */
   readExactly(destination: Uint8Array): void { this.readWith((r) => r.readExactly(destination)); }
+  /** Reads an unsigned 8-bit integer (byte) at the cursor. */
   readUInt8(): number { return this.readWith((r) => r.readUInt8()); }
+  /** Reads a signed 8-bit integer at the cursor. */
   readInt8(): number { return this.readWith((r) => r.readInt8()); }
+  /** Reads a boolean at the cursor. */
   readBoolean(): boolean { return this.readWith((r) => r.readBoolean()); }
+  /** Reads a signed 16-bit integer at the cursor. */
   readInt16(endian: Endian = 'little'): number { return this.readWith((r) => r.readInt16(endian)); }
+  /** Reads an unsigned 16-bit integer at the cursor. */
   readUInt16(endian: Endian = 'little'): number { return this.readWith((r) => r.readUInt16(endian)); }
+  /** Reads a UTF-16 code unit (char) at the cursor. */
   readCharCodeUnit(endian: Endian = 'little'): number { return this.readWith((r) => r.readCharCodeUnit(endian)); }
+  /** Reads a signed 32-bit integer at the cursor. */
   readInt32(endian: Endian = 'little'): number { return this.readWith((r) => r.readInt32(endian)); }
+  /** Reads an unsigned 32-bit integer at the cursor. */
   readUInt32(endian: Endian = 'little'): number { return this.readWith((r) => r.readUInt32(endian)); }
+  /** Reads a signed 64-bit integer at the cursor. */
   readInt64(endian: Endian = 'little'): bigint { return this.readWith((r) => r.readInt64(endian)); }
+  /** Reads an unsigned 64-bit integer at the cursor. */
   readUInt64(endian: Endian = 'little'): bigint { return this.readWith((r) => r.readUInt64(endian)); }
+  /** Reads a 32-bit float at the cursor. */
   readSingle(endian: Endian = 'little'): number { return this.readWith((r) => r.readSingle(endian)); }
+  /** Reads a 64-bit float at the cursor. */
   readDouble(endian: Endian = 'little'): number { return this.readWith((r) => r.readDouble(endian)); }
+  /** Reads a half-precision float at the cursor. */
   readFloat16(endian: Endian = 'little'): number { return this.readWith((r) => r.readFloat16(endian)); }
+  /** Reads a half-precision float at the cursor. */
   readHalf(endian: Endian = 'little'): number { return this.readWith((r) => r.readHalf(endian)); }
+  /** Reads an unsigned 24-bit integer at the cursor. */
   readUInt24(endian: Endian = 'little'): number { return this.readWith((r) => r.readUInt24(endian)); }
+  /** Reads a signed 24-bit integer at the cursor. */
   readInt24(endian: Endian = 'little'): number { return this.readWith((r) => r.readInt24(endian)); }
+  /** Reads an unsigned 48-bit integer at the cursor. */
   readUInt48(endian: Endian = 'little'): number { return this.readWith((r) => r.readUInt48(endian)); }
+  /** Reads a signed 48-bit integer at the cursor. */
   readInt48(endian: Endian = 'little'): number { return this.readWith((r) => r.readInt48(endian)); }
+  /** Reads an unsigned LEB128 varint (VarUInt32) at the cursor. */
   readVarUInt32(): number { return this.readWith((r) => r.readVarUInt32()); }
+  /** Reads a zigzag varint (VarInt32) at the cursor. */
   readVarInt32(): number { return this.readWith((r) => r.readVarInt32()); }
+  /** Reads a seven-bit-encoded integer at the cursor. */
   readSevenBitEncodedInt(): number { return this.readWith((r) => r.readSevenBitEncodedInt()); }
+  /** Reads a length prefix at the cursor. */
   readLengthPrefix(prefix: LengthPrefix, endian: Endian = 'little'): number {
     return this.readWith((r) => r.readLengthPrefix(prefix, endian));
   }
+  /** Returns `count` after validating it against the maximum array length cap (throws `ScribeFormatError` when exceeded). */
   checkLength(count: number): number { return this.readWith((r) => r.checkLength(count)); }
+  /** Reads a GUID at the cursor. */
   readGuid(): string { return this.readWith((r) => r.readGuid()); }
+  /** Reads a decimal value at the cursor. */
   readDecimal(endian: Endian = 'little'): string { return this.readWith((r) => r.readDecimal(endian)); }
+  /** Reads a datetime (Unix milliseconds) at the cursor. */
   readDateTime(endian: Endian = 'little'): Date { return this.readWith((r) => r.readDateTime(endian)); }
+  /** Reads a UTC datetime (Unix milliseconds) at the cursor. */
   readDateTimeUtc(endian: Endian = 'little'): Date { return this.readWith((r) => r.readDateTimeUtc(endian)); }
+  /** Reads a timespan (in .NET ticks) at the cursor. */
   readTimeSpan(endian: Endian = 'little'): bigint { return this.readWith((r) => r.readTimeSpan(endian)); }
+  /** Reads a datetime-offset value at the cursor. */
   readDateTimeOffset(endian: Endian = 'little'): { ticks: bigint; offsetMinutes: number } {
     return this.readWith((r) => r.readDateTimeOffset(endian));
   }
+  /** Reads a U8-length-prefixed string at the cursor. */
   readStringU8(): string { return this.readWith((r) => r.readStringU8()); }
+  /** Reads a U16-length-prefixed string at the cursor. */
   readStringU16(endian: Endian = 'little'): string { return this.readWith((r) => r.readStringU16(endian)); }
+  /** Reads a U32-length-prefixed string at the cursor. */
   readStringU32(endian: Endian = 'little'): string { return this.readWith((r) => r.readStringU32(endian)); }
+  /** Reads a signed 16-bit integer in big-endian byte order at the cursor. */
   readInt16BigEndian(): number { return this.readWith((r) => r.readInt16BigEndian()); }
+  /** Reads a signed 16-bit integer in little-endian byte order at the cursor. */
   readInt16LittleEndian(): number { return this.readWith((r) => r.readInt16LittleEndian()); }
+  /** Reads an unsigned 16-bit integer in big-endian byte order at the cursor. */
   readUInt16BigEndian(): number { return this.readWith((r) => r.readUInt16BigEndian()); }
+  /** Reads an unsigned 16-bit integer in little-endian byte order at the cursor. */
   readUInt16LittleEndian(): number { return this.readWith((r) => r.readUInt16LittleEndian()); }
+  /** Reads a signed 32-bit integer in big-endian byte order at the cursor. */
   readInt32BigEndian(): number { return this.readWith((r) => r.readInt32BigEndian()); }
+  /** Reads a signed 32-bit integer in little-endian byte order at the cursor. */
   readInt32LittleEndian(): number { return this.readWith((r) => r.readInt32LittleEndian()); }
+  /** Reads an unsigned 32-bit integer in big-endian byte order at the cursor. */
   readUInt32BigEndian(): number { return this.readWith((r) => r.readUInt32BigEndian()); }
+  /** Reads an unsigned 32-bit integer in little-endian byte order at the cursor. */
   readUInt32LittleEndian(): number { return this.readWith((r) => r.readUInt32LittleEndian()); }
+  /** Reads a signed 64-bit integer in big-endian byte order at the cursor. */
   readInt64BigEndian(): bigint { return this.readWith((r) => r.readInt64BigEndian()); }
+  /** Reads a signed 64-bit integer in little-endian byte order at the cursor. */
   readInt64LittleEndian(): bigint { return this.readWith((r) => r.readInt64LittleEndian()); }
+  /** Reads an unsigned 64-bit integer in big-endian byte order at the cursor. */
   readUInt64BigEndian(): bigint { return this.readWith((r) => r.readUInt64BigEndian()); }
+  /** Reads an unsigned 64-bit integer in little-endian byte order at the cursor. */
   readUInt64LittleEndian(): bigint { return this.readWith((r) => r.readUInt64LittleEndian()); }
+  /** Reads a 32-bit float in big-endian byte order at the cursor. */
   readSingleBigEndian(): number { return this.readWith((r) => r.readSingleBigEndian()); }
+  /** Reads a 32-bit float in little-endian byte order at the cursor. */
   readSingleLittleEndian(): number { return this.readWith((r) => r.readSingleLittleEndian()); }
+  /** Reads a 64-bit float in big-endian byte order at the cursor. */
   readDoubleBigEndian(): number { return this.readWith((r) => r.readDoubleBigEndian()); }
+  /** Reads a 64-bit float in little-endian byte order at the cursor. */
   readDoubleLittleEndian(): number { return this.readWith((r) => r.readDoubleLittleEndian()); }
+  /** Reads a signed 16-bit integer in host byte order at the cursor. */
   readInt16Native(): number { return this.readWith((r) => r.readInt16Native()); }
+  /** Reads an unsigned 16-bit integer in host byte order at the cursor. */
   readUInt16Native(): number { return this.readWith((r) => r.readUInt16Native()); }
+  /** Reads a signed 32-bit integer in host byte order at the cursor. */
   readInt32Native(): number { return this.readWith((r) => r.readInt32Native()); }
+  /** Reads an unsigned 32-bit integer in host byte order at the cursor. */
   readUInt32Native(): number { return this.readWith((r) => r.readUInt32Native()); }
+  /** Reads a signed 64-bit integer in host byte order at the cursor. */
   readInt64Native(): bigint { return this.readWith((r) => r.readInt64Native()); }
+  /** Reads an unsigned 64-bit integer in host byte order at the cursor. */
   readUInt64Native(): bigint { return this.readWith((r) => r.readUInt64Native()); }
+  /** Reads a 32-bit float in host byte order at the cursor. */
   readSingleNative(): number { return this.readWith((r) => r.readSingleNative()); }
+  /** Reads a 64-bit float in host byte order at the cursor. */
   readDoubleNative(): number { return this.readWith((r) => r.readDoubleNative()); }
 }
 
@@ -485,6 +609,9 @@ export function createStreamBuilder(): StreamBuilder {
 }
 
 // .NET interface names as type aliases, for discoverability when porting code.
+/** .NET interface name for `MutableStream`, kept as a type alias for porting discoverability. */
 export type IMutableStream = MutableStream;
+/** .NET interface name for `ImmutableStream`, kept as a type alias. */
 export type IImmutableStream = ImmutableStream;
+/** .NET interface name for `StreamBuilder`, kept as a type alias. */
 export type IStreamBuilder = StreamBuilder;

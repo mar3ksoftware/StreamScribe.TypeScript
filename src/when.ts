@@ -6,6 +6,7 @@
 import { ScribeFormatError } from './errors.js';
 import type { FieldDef, ModelDef } from './types.js';
 
+/** A parsed `when` condition: a source member plus truthiness or an equality/inequality test against a literal. */
 export interface WhenCondition {
   source: string;
   op: 'eq' | 'ne' | 'truthy';
@@ -50,6 +51,7 @@ function parseWhenLiteral(text: string, source: FieldDef): unknown {
   throw new ScribeFormatError(`When literal '${text}' is not an integer (member '${source.name}').`);
 }
 
+/** Parses (and caches) a field's `when` condition against its model. Throws `ScribeFormatError` for malformed conditions or unknown source members. */
 export function getWhen(field: FieldDef, model: ModelDef): WhenCondition {
   const cached = whenCache.get(field);
   if (cached) return cached;
@@ -86,6 +88,7 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
+/** Evaluates a parsed `when` condition against a partially decoded/encoded object (earlier members are already present). */
 export function evaluateWhen(condition: WhenCondition, obj: Record<string, unknown>): boolean {
   const v = obj[condition.source];
   if (condition.op === 'truthy') {
