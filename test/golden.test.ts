@@ -3,7 +3,7 @@
 // for the wire format) and re-encode them byte-identically.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -89,8 +89,20 @@ import {
 } from '../src/index.js';
 
 function vector(name: string): Uint8Array {
-  const path = fileURLToPath(new URL(`../../fixtures/golden/${name}`, import.meta.url));
-  return new Uint8Array(readFileSync(path));
+  // The test file lives in test/ as source (bun test) and in dist/test/ when
+  // built (node --test), so the golden fixtures are one level up in one
+  // layout and two levels up in the other. Try both, source layout first.
+  const candidates = [
+    new URL(`../fixtures/golden/${name}`, import.meta.url),
+    new URL(`../../fixtures/golden/${name}`, import.meta.url),
+  ];
+  for (const url of candidates) {
+    const path = fileURLToPath(url);
+    if (existsSync(path)) return new Uint8Array(readFileSync(path));
+  }
+  throw new Error(
+    `golden vector not found: ${name} (tried: ${candidates.map((u) => fileURLToPath(u)).join(', ')})`,
+  );
 }
 
 interface GoldenPrimitives { A: number; B: number; C: number; D: number; E: string; F: boolean }
