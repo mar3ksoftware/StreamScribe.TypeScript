@@ -12,11 +12,25 @@ directions. The format contract is [WIRE-SPEC](https://github.com/mar3ksoftware/
 locked by frozen golden vectors (`fixtures/golden/`) that this package decodes and re-encodes
 byte-identically. Zero runtime dependencies; runs on Node ≥ 18, Bun ≥ 1.1 and in browsers.
 
+The package is **not on npm yet** (publication pending), so there is no registry
+install command that works today — `npm install @mar3ksoftware/streamscribe` /
+`bun add @mar3ksoftware/streamscribe` will 404 until it is published under that
+name. Until then, install from a clone:
+
 ```sh
-npm install @mar3ksoftware/streamscribe
-# or
-bun add @mar3ksoftware/streamscribe
+git clone https://github.com/mar3ksoftware/StreamScribe.TypeScript.git
+cd StreamScribe.TypeScript
+npm install && npm run build
+
+# then, in your project:
+npm install /path/to/StreamScribe.TypeScript
+# or (Bun; the "bun" export condition points at src/, so no build step is needed):
+bun add /path/to/StreamScribe.TypeScript
 ```
+
+Once published, the registry commands will be exactly the scoped name above.
+The code examples below import from `'@mar3ksoftware/streamscribe'`, which is
+the package name either way.
 
 ## Contents
 
@@ -891,8 +905,9 @@ fixtures/golden/*.bin   frozen .NET wire vectors
 
 This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
 developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
-Each language port lives in its own repository and package: `StreamScribe` on NuGet, this
-package (`@mar3ksoftware/streamscribe`) on npm. The wire format is shared and defined by
+Each language port lives in its own repository: `StreamScribe` is published on NuGet;
+this package is named `@mar3ksoftware/streamscribe` and is not on npm yet (publication
+pending — install from the repo, see Installation). The wire format is shared and defined by
 the golden vectors; ports never change it independently. Python is next on the roadmap.
 
 ## License
