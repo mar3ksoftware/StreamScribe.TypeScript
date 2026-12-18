@@ -1,6 +1,7 @@
 # StreamScribe for TypeScript
 
 [![CI](https://github.com/mar3ksoftware/StreamScribe.TypeScript/actions/workflows/test.yml/badge.svg)](https://github.com/mar3ksoftware/StreamScribe.TypeScript/actions/workflows/test.yml)
+[![npm](https://img.shields.io/npm/v/@mar3ksoftware/streamscribe)](https://www.npmjs.com/package/@mar3ksoftware/streamscribe)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE.txt)
 
 **Schema-driven binary serialization for TypeScript/JavaScript — byte-compatible with the .NET implementation.**
@@ -12,25 +13,11 @@ directions. The format contract is [WIRE-SPEC](https://github.com/mar3ksoftware/
 locked by frozen golden vectors (`fixtures/golden/`) that this package decodes and re-encodes
 byte-identically. Zero runtime dependencies; runs on Node ≥ 18, Bun ≥ 1.1 and in browsers.
 
-The package is **not on npm yet** (publication pending), so there is no registry
-install command that works today — `npm install @mar3ksoftware/streamscribe` /
-`bun add @mar3ksoftware/streamscribe` will 404 until it is published under that
-name. Until then, install from a clone:
-
 ```sh
-git clone https://github.com/mar3ksoftware/StreamScribe.TypeScript.git
-cd StreamScribe.TypeScript
-npm install && npm run build
-
-# then, in your project:
-npm install /path/to/StreamScribe.TypeScript
-# or (Bun; the "bun" export condition points at src/, so no build step is needed):
-bun add /path/to/StreamScribe.TypeScript
+npm install @mar3ksoftware/streamscribe
+# or
+bun add @mar3ksoftware/streamscribe
 ```
-
-Once published, the registry commands will be exactly the scoped name above.
-The code examples below import from `'@mar3ksoftware/streamscribe'`, which is
-the package name either way.
 
 ## Contents
 
@@ -906,8 +893,7 @@ fixtures/golden/*.bin   frozen .NET wire vectors
 This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
 developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
 Each language port lives in its own repository: `StreamScribe` is published on NuGet;
-this package is named `@mar3ksoftware/streamscribe` and is not on npm yet (publication
-pending — install from the repo, see Installation). The wire format is shared and defined by
+this package (`@mar3ksoftware/streamscribe`) is published on npm. The wire format is shared and defined by
 the golden vectors; ports never change it independently. Python is next on the roadmap.
 
 ## License
