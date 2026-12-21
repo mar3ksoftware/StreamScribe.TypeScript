@@ -6,6 +6,22 @@ format is frozen and shared with the .NET implementation (see the
 in the .NET repo); this port never changes it independently. Golden vectors in
 `fixtures/golden/` (copied from the .NET repo) guard byte compatibility.
 
+## 3.2.0
+
+- Scanners and structured inspect (parity with .NET 3.2.0):
+  `scanFrames(bytes, framing?)` reports each frame's index/offset/header
+  length/payload offset/declared length/truncated state without decoding
+  payloads and never throws on malformed input; `scanTaggedFields(bytes)`
+  does the same for one tagged envelope (tag, spans, truncated/out-of-order
+  flags); `inspectEntries(model, bytes)` returns the structured rows behind
+  `inspect` (`offset`/`endOffset`/`path`/`description`/`preview`/`isMarker`)
+  for renderers that need data instead of the text dump. The text dump is
+  unchanged.
+- Annotated model generators complete the matrix (parity with .NET 3.2.0):
+  `toPythonModel` (`@scribe_model` dataclasses) and `toGoModel`
+  (`scribe`-tagged structs) join `toTypeScriptModel`, mirroring
+  `ScribeSchema.ToPythonModel`/`ToGoModel`.
+
 ## 3.1.0
 
 - Framing: configurable frame length prefix. `FramingOptions.lengthPrefix`

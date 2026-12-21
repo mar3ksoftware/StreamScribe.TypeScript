@@ -371,8 +371,32 @@ function previewValue(value: unknown, hint: ScalarType | null): string {
   return truncatePreview(String(value));
 }
 
+/**
+ * One structured row of an inspect walk: a decoded member (or a marker for
+ * absent/truncated data) with its byte span in the inspected buffer. The data
+ * behind {@link inspect}'s text dump, for callers that render, filter, or
+ * navigate the decode themselves. Spans are half-open `[offset, endOffset)`
+ * ranges; nested members repeat the parent span or their own sub-range
+ * exactly as the text dump reports them.
+ */
+export interface InspectEntry {
+  /** Byte offset where this entry starts, or -1 for markers (no span). */
+  offset: number;
+  /** End offset (exclusive), or -1 for markers. */
+  endOffset: number;
+  /** Dotted member path (empty only for the too-many-entries cap marker). */
+  path: string;
+  /** Encoding description; for markers, the note without angle brackets (e.g. `absent: end of input`). */
+  description: string;
+  /** Decoded-value preview exactly as the text dump renders it, or null when the entry carries no value. */
+  preview: string | null;
+  /** Whether this entry is a marker (absent member, truncated/malformed tail, cap) rather than a decoded member. */
+  isMarker: boolean;
+}
+
 class InspectWalk {
   output = '';
+  entries: InspectEntry[] = [];
   lines = 0;
   capped = false;
 
@@ -399,9 +423,11 @@ class InspectWalk {
     if (this.lines >= MAX_INSPECT_LINES) {
       this.capped = true;
       this.output += '<... truncated: too many entries>\n';
+      this.entries.push({ offset: -1, endOffset: -1, path: '', description: 'truncated: too many entries', preview: null, isMarker: true });
       return;
     }
     this.lines++;
+    this.entries.push({ offset: start, endOffset: end, path, description, preview, isMarker: false });
     let text = `${start.toString(16).padStart(4, '0')}..${end.toString(16).padStart(4, '0')}  ${path} : ${description}`;
     if (preview !== null) text += ` = ${preview}`;
     const hex = this.hexSpan(start, end);
@@ -415,9 +441,11 @@ class InspectWalk {
     if (this.lines >= MAX_INSPECT_LINES) {
       this.capped = true;
       this.output += '<... truncated: too many entries>\n';
+      this.entries.push({ offset: -1, endOffset: -1, path: '', description: 'truncated: too many entries', preview: null, isMarker: true });
       return;
     }
     this.lines++;
+    this.entries.push({ offset: -1, endOffset: -1, path, description: note, preview: null, isMarker: true });
     this.output += `----..----  ${path} : <${note}>\n`;
   }
 
@@ -732,7 +760,7 @@ function describeElement(field: FieldDef, model: ModelDef): string {
  * malformed input ends the dump with a `<truncated: ...>` / `<malformed: ...>`
  * marker instead of throwing. Unknown union tags and depth-cap violations throw.
  */
-export function inspect(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): string {
+function inspectCore(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): { text: string; entries: InspectEntry[] } {
   const opts = resolveOptions(options);
   const reader = new WireReader(bytes, opts.maxArrayLength);
   const walk = new InspectWalk(reader, bytes, opts);
@@ -755,5 +783,19 @@ export function inspect(model: PlanLike, bytes: Uint8Array, options?: ScribeOpti
   if (!incomplete && !walk.capped && reader.remaining > 0) {
     walk.line(reader.position, bytes.length, `${label}.<end>`, `trailing ${reader.remaining} byte(s) ignored`, null);
   }
-  return walk.output.replace(/[\n\r]+$/, '');
+  return { text: walk.output.replace(/[\n\r]+$/, ''), entries: walk.entries };
+}
+
+export function inspect(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): string {
+  return inspectCore(model, bytes, options).text;
+}
+
+/**
+ * Decodes `bytes` as `model` and returns the structured equivalent of
+ * {@link inspect}: one {@link InspectEntry} per member, in stream order,
+ * with markers for absent/truncated data. Text rendering and error behavior
+ * are identical to {@link inspect}.
+ */
+export function inspectEntries(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): InspectEntry[] {
+  return inspectCore(model, bytes, options).entries;
 }

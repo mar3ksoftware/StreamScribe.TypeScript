@@ -42,6 +42,7 @@ import {
   hasFlag,
   ImmutableStream,
   inspect,
+  inspectEntries,
   insertValue,
   InteractivePointer,
   isBitSet,
@@ -60,6 +61,8 @@ import {
   readObject,
   registerConverter,
   readTagged,
+  scanFrames,
+  scanTaggedFields,
   ScribeFormatError,
   serialize,
   serializedSize,
@@ -70,8 +73,18 @@ import {
   setFlag,
   setSignedBits,
   StreamBuilder,
+  toCSharp,
+  toDart,
+  toGo,
+  toGoModel,
   toJsonSchema,
+  toKotlin,
+  toProto,
+  toPython,
+  toPythonModel,
+  toRust,
   toTypeScript,
+  toTypeScriptModel,
   TruncatedInputError,
   unpackUInt32,
   unpackUInt64,
@@ -588,6 +601,109 @@ test('typescript export emits interfaces with optional marks', () => {
   assert.ok(ts.includes('Level?: number;'));
 });
 
+test('python/go/rust/dart/kotlin schema exports mirror ScribeSchema', () => {
+  const py = toPython(SchemaOrder);
+  assert.ok(py.includes('class SchemaOrder:'));
+  assert.ok(py.includes('Note: Optional[str]'));
+  assert.ok(py.includes('Raw: bytes'));
+  const go = toGo(SchemaOrder);
+  assert.ok(go.includes('type SchemaOrder struct {'));
+  assert.ok(go.includes('Note *string'));
+  const rust = toRust(SchemaOrder);
+  assert.ok(rust.includes('pub struct SchemaOrder {'));
+  assert.ok(rust.includes('pub Note: Option<String>,'));
+  const dart = toDart(SchemaOrder);
+  assert.ok(dart.includes('class SchemaOrder {'));
+  assert.ok(dart.includes('final String? Note;'));
+  assert.ok(dart.includes('factory SchemaOrder.fromJson'));
+  const kotlin = toKotlin(SchemaOrder);
+  assert.ok(kotlin.includes('data class SchemaOrder('));
+  assert.ok(kotlin.includes('val Note: String? = null,'));
+});
+
+test('csharp/proto schema exports mirror ScribeSchema', () => {
+  const cs = toCSharp(SchemaOrder);
+  assert.ok(cs.includes('public sealed partial class SchemaOrder'));
+  assert.ok(cs.includes('[ScribeField(0)] public int Id { get; set; }'));
+  assert.ok(cs.includes('[ScribeField(2, CountFrom = nameof(Id))] public byte[] Raw { get; set; } = [];'));
+  assert.ok(cs.includes('[ScribeField(1, Optional = true)] public int Level { get; set; }'));
+  const styled = defineModel({
+    name: 'Styled',
+    fields: [
+      { name: 'Amount', order: 0, type: 'int32', format: 'varUInt32' },
+      { name: 'Label', order: 1, type: 'string', lengthPrefix: 'u16', textEncoding: 'latin1' },
+    ],
+  });
+  const styledCs = toCSharp(styled);
+  assert.ok(styledCs.includes('[ScribeField(0, Format = ScribeFormat.VarUInt32)] public int Amount { get; set; }'));
+  assert.ok(
+    styledCs.includes(
+      '[ScribeField(1, LengthPrefix = ScribeLengthPrefix.U16, TextEncoding = ScribeTextEncoding.Latin1)] public string Label { get; set; } = "";',
+    ),
+  );
+  const proto = toProto(SchemaOrder);
+  assert.ok(proto.includes('syntax = "proto3";'));
+  assert.ok(proto.includes('message SchemaOrder {'));
+  assert.ok(proto.includes('int32 Id = 1;'));
+  assert.ok(proto.includes('optional int32 Level = 2;'));
+  assert.ok(proto.includes('string Note = 5; // present when HasNote'));
+  const tsModel = toTypeScriptModel(SchemaOrder);
+  assert.ok(tsModel.includes("import { defineModel } from '@mar3ksoftware/streamscribe';"));
+  assert.ok(tsModel.includes('export const SchemaCustomer = defineModel({'));
+  assert.ok(tsModel.includes("{ name: 'Id', order: 0, type: 'int32' }"));
+  assert.ok(tsModel.includes("{ name: 'Customer', order: 1, type: 'model', model: SchemaCustomer }"));
+  assert.ok(tsModel.includes("{ name: 'Raw', order: 2, type: 'bytes', countFrom: 'Id' }"));
+  assert.ok(tsModel.includes("{ name: 'Note', order: 4, type: 'string', when: 'HasNote' }"));
+  assert.ok(tsModel.includes("{ name: 'Level', order: 1, type: 'int32', optional: true }"));
+  assert.ok(tsModel.indexOf('export const SchemaCustomer') < tsModel.indexOf('export const SchemaOrder'));
+  const pyModel = toPythonModel(SchemaOrder);
+  assert.ok(pyModel.includes('scribe_field, scribe_model'));
+  assert.ok(pyModel.includes('class SchemaOrder:'));
+  assert.ok(pyModel.includes('Id: int = scribe_field(order = 0)'));
+  assert.ok(pyModel.includes('Customer: SchemaCustomer = scribe_field(order = 1)'));
+  assert.ok(pyModel.includes('Raw: bytes = scribe_field(order = 2, count_from = "Id")'));
+  assert.ok(pyModel.includes('Note: Optional[str] = scribe_field(order = 4, when = "HasNote")'));
+  const goModel = toGoModel(SchemaOrder);
+  assert.ok(goModel.includes('package schema'));
+  assert.ok(goModel.includes('type SchemaOrder struct {'));
+  assert.ok(goModel.includes('`scribe:"2,countfrom=Id"`'));
+  assert.ok(goModel.includes('`scribe:"4,when=HasNote"`'));
+});
+
+test('robustness: every truncation/corruption of golden payloads fails typed or succeeds', () => {
+  const cases: [string, ModelDef][] = [
+    ['G1_Primitives.bin', GoldenPrimitives],
+    ['G2_Collections.bin', GoldenCollections],
+    ['G3_Bits.bin', GoldenBits],
+    ['G4_Framing.bin', GoldenFraming],
+  ];
+  for (const [file, model] of cases) {
+    const bytes = vector(file);
+    for (let len = 0; len < bytes.length; len++) {
+      try {
+        deserialize(model, bytes.slice(0, len));
+      } catch (e) {
+        assert.ok(
+          e instanceof ScribeFormatError || e instanceof TruncatedInputError,
+          `${file} truncated@${len}: unexpected ${String(e)}`,
+        );
+      }
+    }
+    for (let i = 0; i < bytes.length; i++) {
+      const copy = Uint8Array.from(bytes);
+      copy[i] ^= 0xff;
+      try {
+        deserialize(model, copy);
+      } catch (e) {
+        assert.ok(
+          e instanceof ScribeFormatError || e instanceof TruncatedInputError,
+          `${file} corrupt@${i}: unexpected ${String(e)}`,
+        );
+      }
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Parity completion: LZ4 compression, Brotli, named converters, baselines,
 // Inspect, async framing, list-kind hashing.
@@ -955,4 +1071,103 @@ test('InteractivePointer enforces its boundaries', () => {
   pointer.setStopBoundary(2);
   assert.equal(pointer.stop, 2);
   assert.throws(() => pointer.setOffset(3), PointerOverflowError);
+});
+
+test('scanFrames reports offsets/lengths and flags truncation without throwing', () => {
+  const frame = (payload: number[]): Uint8Array => {
+    const w = new WireWriter();
+    writeMessageFrame(w, Uint8Array.from(payload));
+    return w.toBytes();
+  };
+  const both = new Uint8Array([...frame([1, 2, 3]), ...frame([4])]);
+  const frames = scanFrames(both);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[0], {
+    index: 0, offset: 0, headerLength: 4, payloadOffset: 4, declaredLength: 3, totalLength: 7, isTruncated: false,
+  });
+  assert.equal(frames[1].offset, 7);
+  assert.equal(frames[1].declaredLength, 1);
+  assert.equal(frames[1].isTruncated, false);
+
+  // Truncated payload and truncated header are reported, never thrown.
+  const cutPayload = scanFrames(both.slice(0, 6));
+  assert.equal(cutPayload.length, 1);
+  assert.equal(cutPayload[0].isTruncated, true);
+  assert.equal(cutPayload[0].declaredLength, 3);
+  const cutHeader = scanFrames(frame([9]).slice(0, 3));
+  assert.equal(cutHeader.length, 1);
+  assert.equal(cutHeader[0].isTruncated, true);
+  assert.equal(cutHeader[0].headerLength, 3);
+  assert.equal(cutHeader[0].declaredLength, 0);
+  assert.deepEqual(scanFrames(new Uint8Array(0)), []);
+
+  // Custom prefix: U16 big-endian.
+  const be = scanFrames(Uint8Array.from([0x00, 0x03, 9, 8, 7]), { lengthPrefix: 'u16', endian: 'big' });
+  assert.equal(be.length, 1);
+  assert.equal(be[0].headerLength, 2);
+  assert.equal(be[0].declaredLength, 3);
+  assert.equal(be[0].isTruncated, false);
+});
+
+test('scanTaggedFields reports tags/spans and flags out-of-order and truncation', () => {
+  const bytes = writeTagged([[1, Uint8Array.from([0xaa])], [3, Uint8Array.from([0xbb, 0xcc])]]);
+  const fields = scanTaggedFields(bytes);
+  assert.equal(fields.length, 2);
+  assert.deepEqual(fields[0], {
+    index: 0, tag: 1, offset: 0, headerLength: 8, payloadOffset: 8,
+    declaredLength: 1, isTruncated: false, isOutOfOrder: false,
+  });
+  assert.equal(fields[1].tag, 3);
+  assert.equal(fields[1].offset, 9);
+  assert.equal(fields[1].declaredLength, 2);
+
+  // Out of order: hand-build tag 3 then tag 2.
+  const w = new WireWriter();
+  w.writeUInt32(3, 'little'); w.writeUInt32(1, 'little'); w.writeUInt8(7);
+  w.writeUInt32(2, 'little'); w.writeUInt32(1, 'little'); w.writeUInt8(8);
+  const oo = scanTaggedFields(w.toBytes());
+  assert.equal(oo.length, 2);
+  assert.equal(oo[1].tag, 2);
+  assert.equal(oo[1].isOutOfOrder, true);
+
+  const cut = scanTaggedFields(bytes.slice(0, 18));
+  assert.equal(cut.length, 2);
+  assert.equal(cut[1].isTruncated, true);
+  assert.equal(cut[1].declaredLength, 2);
+  assert.deepEqual(scanTaggedFields(new Uint8Array(0)), []);
+});
+
+test('inspectEntries mirrors the text dump lines with spans and markers', () => {
+  const bytes = serialize(GoldenPrimitives, { A: 42, B: 5, C: 300, D: -1, E: 'Hi', F: true });
+  const entries = inspectEntries(GoldenPrimitives, bytes);
+  const dump = inspect(GoldenPrimitives, bytes);
+  assert.equal(entries.length, dump.split('\n').length);
+  const a = entries.find((e) => e.path.endsWith('.A'));
+  assert.ok(a);
+  assert.equal(a.offset, 0);
+  assert.equal(a.endOffset, 4);
+  assert.equal(a.preview, '42');
+  assert.match(a.description, /Int32/);
+  assert.equal(a.isMarker, false);
+
+  const truncated = inspectEntries(GoldenPrimitives, bytes.slice(0, 5));
+  const last = truncated[truncated.length - 1];
+  assert.equal(last.isMarker, true);
+  assert.match(last.description, /^truncated:/);
+  assert.equal(last.offset, -1);
+
+  // Absent Optional member: marker with no span.
+  const whenModel = defineModel({
+    name: 'EntriesWhen',
+    fields: [
+      { name: 'Armed', order: 0, type: 'bool' },
+      { name: 'Level', order: 1, type: 'int32', optional: true },
+    ],
+  });
+  const absent = inspectEntries(whenModel, serialize(whenModel, { Armed: true, Level: 7 }).slice(0, 1));
+  const level = absent.find((e) => e.path.endsWith('.Level'));
+  assert.ok(level);
+  assert.equal(level.isMarker, true);
+  assert.match(level.description, /^absent:/);
+  assert.equal(level.endOffset, -1);
 });

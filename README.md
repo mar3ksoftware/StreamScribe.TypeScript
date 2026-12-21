@@ -712,13 +712,16 @@ models). Corrupt input cannot force huge allocations past these caps.
 ### Diagnostics: baselines and inspection
 
 ```ts
-import { dumpBaseline, verifyBaseline, baselinesMatch, inspect } from '@mar3ksoftware/streamscribe';
+import { dumpBaseline, verifyBaseline, baselinesMatch, inspect, inspectEntries, scanFrames, scanTaggedFields } from '@mar3ksoftware/streamscribe';
 
 const baseline = dumpBaseline([Player]);       // checked-in text snapshot of the layout
 verifyBaseline(baseline, [Player]);            // throws listing evolution problems
 baselinesMatch(fileText, dumpBaseline([Player]));
 
 inspect(Player, bytes);                        // annotated hex-dump, never throws
+inspectEntries(Player, bytes);                 // structured rows behind the dump (spans, previews, markers)
+scanFrames(captureBytes);                      // where each frame starts; flags a truncated tail, never throws
+scanTaggedFields(messageBytes);                // same for one tagged envelope (tags, spans, out-of-order)
 ```
 
 Baselines use the identical text format and evolution policy as .NET's
@@ -728,6 +731,12 @@ and new **required** members fail; added optional members and new types pass —
 `inspect` mirrors `ScribeDebug.Inspect`: byte spans, decoded values, bit-field and
 endian annotations, `<absent: …>` markers for skipped/absent members, and
 `<truncated: …>` instead of throwing (capped at 20,000 lines).
+`inspectEntries` returns the same walk as data (`offset`/`endOffset`/`path`/
+`description`/`preview`/`isMarker`, markers at `-1`) for custom renderers such
+as hex viewers. `scanFrames`/`scanTaggedFields` are the diagnostic scanners
+behind capture tooling: they report offsets, header sizes, and declared
+lengths, flag a truncated (or, for tagged, out-of-order) final entry, and
+never throw on malformed input.
 
 ### Exporting schemas
 
@@ -736,6 +745,7 @@ import { toJsonSchema, toTypeScript } from '@mar3ksoftware/streamscribe';
 
 toJsonSchema(Player);  // JSON Schema draft 2020-12 (JSON projection, `$defs` for nested)
 toTypeScript(Player);  // `export interface Player { ... }`
+// plus toPython / toGo / toRust / toDart / toKotlin / toCSharp / toProto for the same projection in those languages
 ```
 
 Same output contract as .NET's `ScribeSchema` (verified against its test assertions):
@@ -777,7 +787,7 @@ counterpart (see the [name mapping](#name-mapping-from-net)):
 | `BitPack`, `*BitwiseExtensions`, `MemoryPartitioner`/`MemoryChunk`, `IInteractivePointer` | `packUInt32`…, `clearBit`…, `generateChunks`…, `InteractivePointer` — full parity |
 | Converters (CRC32, LZ4, Brotli, named registry) | `crc32Converter`, `lz4Converter`, `brotliConverter`, `registerConverter` — full parity (see codec note below) |
 | Framing, tagged envelopes, handshake (`ScribeProtocol`) | sync + async-chunk framing, `writeTagged`/`readTagged`, `layoutHash`/`fingerprint`/`ensureCompatible` — full parity |
-| Diagnostics (`ScribeDebug`: layout, hash, baseline, inspect), `ScribeSchema` | `dumpLayout`, `layoutHash`, `dumpBaseline`/`verifyBaseline`/`baselinesMatch`, `inspect`, `toJsonSchema`/`toTypeScript` — full parity |
+| Diagnostics (`ScribeDebug`: layout, hash, baseline, inspect), `ScribeSchema` | `dumpLayout`, `layoutHash`, `dumpBaseline`/`verifyBaseline`/`baselinesMatch`, `inspect`/`inspectEntries`, `scanFrames`/`scanTaggedFields`, `toJsonSchema`/`toTypeScript`/`toPython`/`toGo`/`toRust`/`toDart`/`toKotlin` — full parity |
 | Source generator + analyzer + code fixes (compile-time layer, SS1001–SS1016) | **Not ported, by platform shape** — TypeScript has no Roslyn; models are data definitions validated at `defineModel` time. There is no compile-time enforcement to mirror. |
 | `streamscribe` CLI tool | **Not ported as a binary** — its operations (inspect/schema/baseline/handshake) are library functions above; wrap them in your own script/CI step. |
 | `IBufferWriter<byte>` / span-pinning fast paths (`SerializeToSpan`, `TrySerializeToSpan`, `Deserialize<T>(ReadOnlySpan)`) | **Adapted** — JS has no caller-owned spans to pin into; `serialize` returns a fresh `Uint8Array`, `deserialize` accepts any `Uint8Array` (including views into larger buffers), and `readBytesMemory` gives zero-copy views. `GetSerializedSize` maps to `serializedSize` (allocates; see above). |
@@ -814,7 +824,7 @@ Remaining by-platform-shape notes:
   `serializedSize`, `serializeUnion`, `deserializeUnion`
 - **Diagnostics**: `dumpLayout`, `layoutHash`, `fingerprint`, `ensureCompatible`,
   `dumpBaseline`, `verifyBaseline`, `baselinesMatch`, `inspect`
-- **Schema export**: `toJsonSchema`, `toTypeScript`
+- **Schema export**: `toJsonSchema`, `toTypeScript`, `toPython`, `toGo`, `toRust`, `toDart`, `toKotlin`, `toCSharp`, `toProto`, `toTypeScriptModel`, `toPythonModel`, `toGoModel` (annotated model definitions for TypeScript, Python and Go)
 - **Low-level codecs**: `crc32`, `crc32c`/`crc32Castagnoli`, `encodeLz4Block`,
   `decodeLz4Block`, `float16FromBits`/`float16ToBits`, `decimalFromBits`/`decimalToBits`,
   `guidToBytes`/`guidFromBytes`, `encodeText`/`decodeText`/`decodeFixedText`,
@@ -884,7 +894,7 @@ src/
   brotli.ts       Brotli converter (node:zlib or injected codec)
   framing.ts      message framing (sync + async chunks) and tagged envelopes
   layout.ts       dumpLayout, layoutHash, fingerprint/handshake
-  schema.ts       JSON Schema + TypeScript schema export
+  schema.ts       JSON/TS/Python/Go/Rust/Dart/Kotlin/C#/proto schema export
   debug.ts        baselines + inspect (annotated hex-dump)
   options.ts      ScribeOptions resolution
   bytes.ts, decimal.ts, float16.ts, guid.ts   leaf codecs

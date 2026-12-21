@@ -1,6 +1,6 @@
 {
   "name": "@mar3ksoftware/streamscribe",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "TypeScript port of StreamScribe: schema-driven binary serialization, byte-compatible with the .NET implementation (docs/WIRE-SPEC.md).",
   "license": "GPL-3.0-only",
   "repository": {
