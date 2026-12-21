@@ -116,6 +116,64 @@ export function readMessageFrames(bytes: Uint8Array, options?: ScribeOptions, fr
   return frames;
 }
 
+/**
+ * One frame found by {@link scanFrames}: where a length-prefixed frame starts
+ * in the scanned buffer, what its header declares, and whether the buffer
+ * actually contains the whole frame. Diagnostic counterpart of
+ * {@link readMessageFrames}: scanning never throws on malformed input, applies
+ * no length cap, and stops after the first truncated frame (always the last
+ * entry). An empty buffer yields an empty list.
+ */
+export interface FrameInfo {
+  /** Zero-based position of this frame in the scan. */
+  index: number;
+  /** Byte offset where this frame's length prefix starts. */
+  offset: number;
+  /** Header size (1/2/4 bytes per the framing options); bytes present when the header is truncated. */
+  headerLength: number;
+  /** Byte offset where this frame's payload starts (`offset + headerLength`). */
+  payloadOffset: number;
+  /** Payload length declared in the header (0 when the header is truncated). */
+  declaredLength: number;
+  /** Header plus declared payload; for truncated frames, what the header promised. */
+  totalLength: number;
+  /** Whether the buffer ends inside this frame (truncated header or payload). */
+  isTruncated: boolean;
+}
+
+/** Scans concatenated length-prefixed frames without decoding payloads (see {@link FrameInfo}). */
+export function scanFrames(bytes: Uint8Array, framing?: FramingOptions): FrameInfo[] {
+  const resolved = resolveFraming(framing);
+  const out: FrameInfo[] = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    if (remaining < resolved.headerSize) {
+      out.push({
+        index: out.length, offset, headerLength: remaining, payloadOffset: offset + remaining,
+        declaredLength: 0, totalLength: remaining, isTruncated: true,
+      });
+      break;
+    }
+    const declared = decodeFrameLength(bytes.subarray(offset, offset + resolved.headerSize), resolved);
+    if (declared > remaining - resolved.headerSize) {
+      out.push({
+        index: out.length, offset, headerLength: resolved.headerSize,
+        payloadOffset: offset + resolved.headerSize, declaredLength: declared,
+        totalLength: resolved.headerSize + declared, isTruncated: true,
+      });
+      break;
+    }
+    out.push({
+      index: out.length, offset, headerLength: resolved.headerSize,
+      payloadOffset: offset + resolved.headerSize, declaredLength: declared,
+      totalLength: resolved.headerSize + declared, isTruncated: false,
+    });
+    offset += resolved.headerSize + declared;
+  }
+  return out;
+}
+
 /** Options for tagged envelopes: which tags are returned/retired and the whole-message size cap. */
 export interface TaggedOptions {
   /** Tags that are known (returned); unknown tags are validated and skipped. Omit = return all. */
@@ -194,6 +252,74 @@ export function readTagged(bytes: Uint8Array, options?: TaggedOptions): Map<numb
     const payload = reader.readBytesExact(length);
     if (reserved.has(tag)) continue;
     if (known === null || known.has(tag)) out.set(tag, payload);
+  }
+  return out;
+}
+
+/**
+ * One tagged field found by {@link scanTaggedFields}: where the field starts
+ * in the message, its tag, what its header declares, and whether the message
+ * actually contains the whole field. Diagnostic counterpart of
+ * {@link readTagged}: scanning never throws on malformed input and stops
+ * after the first truncated or out-of-order field (always the last entry).
+ * An empty message yields an empty list.
+ */
+export interface TaggedFieldInfo {
+  /** Zero-based position of this field in the scan. */
+  index: number;
+  /** Tag read from the header, or 0 when the header is truncated (0 is never valid). */
+  tag: number;
+  /** Byte offset where this field's header starts. */
+  offset: number;
+  /** Header size (8 for a complete header; bytes present when truncated). */
+  headerLength: number;
+  /** Byte offset where this field's payload starts (`offset + headerLength`). */
+  payloadOffset: number;
+  /** Payload length declared in the header (0 when the header is truncated). */
+  declaredLength: number;
+  /** Whether the message ends inside this field (truncated header or payload). */
+  isTruncated: boolean;
+  /** Whether the tag violates the strictly increasing, positive order (tag 0, or not greater than the previous tag). */
+  isOutOfOrder: boolean;
+}
+
+/** Scans one tagged message and reports where each field starts, without decoding payloads (see {@link TaggedFieldInfo}). */
+export function scanTaggedFields(bytes: Uint8Array): TaggedFieldInfo[] {
+  const out: TaggedFieldInfo[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  let prev = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    if (remaining < 8) {
+      out.push({
+        index: out.length, tag: 0, offset, headerLength: remaining, payloadOffset: offset + remaining,
+        declaredLength: 0, isTruncated: true, isOutOfOrder: false,
+      });
+      break;
+    }
+    const tag = view.getUint32(offset, true);
+    const length = view.getUint32(offset + 4, true);
+    if (tag <= prev) {
+      out.push({
+        index: out.length, tag, offset, headerLength: 8, payloadOffset: offset + 8,
+        declaredLength: length, isTruncated: false, isOutOfOrder: true,
+      });
+      break;
+    }
+    if (length > remaining - 8) {
+      out.push({
+        index: out.length, tag, offset, headerLength: 8, payloadOffset: offset + 8,
+        declaredLength: length, isTruncated: true, isOutOfOrder: false,
+      });
+      break;
+    }
+    out.push({
+      index: out.length, tag, offset, headerLength: 8, payloadOffset: offset + 8,
+      declaredLength: length, isTruncated: false, isOutOfOrder: false,
+    });
+    offset += 8 + length;
+    prev = tag;
   }
   return out;
 }

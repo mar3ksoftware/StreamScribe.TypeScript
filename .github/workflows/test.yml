@@ -12,7 +12,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+      # npm ci installs exactly from package-lock.json (tracked on purpose).
+      - run: npm ci
       - run: npm test
 
   bun:
@@ -22,6 +23,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - run: bun install
+      # --frozen-lockfile installs exactly from bun.lock (tracked on purpose)
+      # and fails if it is out of sync with package.json.
+      - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test test/golden.test.ts
