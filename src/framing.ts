@@ -4,6 +4,7 @@
 // tag + length + payload envelopes for independently versioned fields.
 
 import { DEFAULT_MAX_ARRAY_LENGTH, ScribeFormatError, TruncatedInputError } from './errors.js';
+import { decodeLz4Block, encodeLz4Block } from './lz4.js';
 import { deserialize, serialize } from './model.js';
 import type { Endian, ModelDef, ScribeOptions } from './types.js';
 import { WireReader } from './reader.js';
@@ -24,6 +25,14 @@ export interface FramingOptions {
   lengthPrefix?: FrameLengthPrefix;
   /** Byte order for 'u16'/'u32' prefixes ('u8' has none). Default 'little'. */
   endian?: Endian;
+  /**
+   * Per-frame payload compression: 'none' (default) writes payloads verbatim,
+   * 'lz4' wraps each payload as VarUInt32 original length + VarUInt32
+   * compressed length + LZ4 block (the .NET `Compression = Lz4` shape; the
+   * frame length prefix then covers the compressed bytes). Readers with
+   * 'lz4' decompress with the MaxArrayLength cap.
+   */
+  compression?: 'none' | 'lz4';
 }
 
 interface ResolvedFraming {
@@ -31,6 +40,7 @@ interface ResolvedFraming {
   endian: Endian;
   headerSize: number;
   maxPayload: number;
+  compression: 'none' | 'lz4';
 }
 
 function resolveFraming(options?: FramingOptions): ResolvedFraming {
@@ -41,7 +51,65 @@ function resolveFraming(options?: FramingOptions): ResolvedFraming {
     endian,
     headerSize: prefix === 'u8' ? 1 : prefix === 'u16' ? 2 : 4,
     maxPayload: prefix === 'u8' ? 0xff : prefix === 'u16' ? 0xffff : 0xffffffff,
+    compression: options?.compression ?? 'none',
   };
+}
+
+/**
+ * Wraps a frame payload for LZ4 compression framing: VarUInt32 original
+ * length + VarUInt32 compressed length + raw LZ4 block; an empty payload is
+ * two zero prefixes. The original length is capped at `maxLength` (the
+ * MaxArrayLength cap), mirroring the .NET `CompressFramePayload`.
+ */
+export function compressFramePayload(payload: Uint8Array, maxLength = DEFAULT_MAX_ARRAY_LENGTH): Uint8Array {
+  if (payload.length > maxLength) {
+    throw new ScribeFormatError(
+      `Frame payload of ${payload.length} byte(s) exceeds the maximum of ${maxLength} (MaxArrayLength) and cannot be LZ4-compressed.`,
+    );
+  }
+  const writer = new WireWriter();
+  if (payload.length === 0) {
+    writer.writeVarUInt32(0);
+    writer.writeVarUInt32(0);
+    return writer.toBytes();
+  }
+  const compressed = encodeLz4Block(payload);
+  writer.writeVarUInt32(payload.length);
+  writer.writeVarUInt32(compressed.length);
+  writer.writeBytes(compressed);
+  return writer.toBytes();
+}
+
+/**
+ * Reverses {@link compressFramePayload}: reads the two VarUInt32 lengths
+ * (each capped at `maxLength`), decodes the block, and rejects trailing
+ * bytes after the compressed block.
+ */
+export function decompressFramePayload(payload: Uint8Array, maxLength = DEFAULT_MAX_ARRAY_LENGTH): Uint8Array {
+  const reader = new WireReader(payload, maxLength);
+  const originalLength = reader.readVarUInt32();
+  const compressedLength = reader.readVarUInt32();
+  if (originalLength > maxLength) {
+    throw new ScribeFormatError(
+      `Compressed frame declares an original length of ${originalLength} byte(s), which exceeds the maximum of ${maxLength} (MaxArrayLength).`,
+    );
+  }
+  if (compressedLength > maxLength) {
+    throw new ScribeFormatError(
+      `Compressed frame declares a compressed length of ${compressedLength} byte(s), which exceeds the maximum of ${maxLength} (MaxArrayLength).`,
+    );
+  }
+  if (originalLength === 0 && compressedLength === 0) {
+    if (!reader.atEnd) {
+      throw new ScribeFormatError('Compressed frame has trailing bytes after the LZ4 block.');
+    }
+    return new Uint8Array(0);
+  }
+  const compressed = reader.readBytesExact(compressedLength);
+  if (!reader.atEnd) {
+    throw new ScribeFormatError('Compressed frame has trailing bytes after the LZ4 block.');
+  }
+  return decodeLz4Block(compressed, originalLength, maxLength);
 }
 
 function checkFramePayloadLength(length: number, framing: ResolvedFraming): void {
@@ -92,12 +160,13 @@ function decodeFrameLength(header: Uint8Array, framing: ResolvedFraming): number
   }
 }
 
-/** Writes one frame: payload-length prefix (UInt32LE by default) + payload. */
+/** Writes one frame: payload-length prefix (UInt32LE by default) + payload. With `compression: 'lz4'` the payload is LZ4-wrapped first. */
 export function writeMessageFrame(writer: WireWriter, payload: Uint8Array, framing?: FramingOptions): void {
   const resolved = resolveFraming(framing);
-  checkFramePayloadLength(payload.length, resolved);
-  writeFrameLength(writer, payload.length, resolved);
-  writer.writeBytes(payload);
+  const effective = resolved.compression === 'lz4' ? compressFramePayload(payload) : payload;
+  checkFramePayloadLength(effective.length, resolved);
+  writeFrameLength(writer, effective.length, resolved);
+  writer.writeBytes(effective);
 }
 
 /**
@@ -107,11 +176,13 @@ export function writeMessageFrame(writer: WireWriter, payload: Uint8Array, frami
  */
 export function readMessageFrames(bytes: Uint8Array, options?: ScribeOptions, framing?: FramingOptions): Uint8Array[] {
   const resolved = resolveFraming(framing);
-  const reader = new WireReader(bytes, options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH);
+  const maxLength = options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH;
+  const reader = new WireReader(bytes, maxLength);
   const frames: Uint8Array[] = [];
   while (!reader.atEnd) {
     const length = reader.checkLength(readFrameLength(reader, resolved));
-    frames.push(reader.readBytesExact(length));
+    const raw = reader.readBytesExact(length);
+    frames.push(resolved.compression === 'lz4' ? decompressFramePayload(raw, maxLength) : raw);
   }
   return frames;
 }
@@ -141,7 +212,7 @@ export interface FrameInfo {
   isTruncated: boolean;
 }
 
-/** Scans concatenated length-prefixed frames without decoding payloads (see {@link FrameInfo}). */
+/** Scans concatenated length-prefixed frames without decoding payloads (see {@link FrameInfo}). With `compression: 'lz4'` the declared lengths and payload slices are the compressed on-wire bytes. */
 export function scanFrames(bytes: Uint8Array, framing?: FramingOptions): FrameInfo[] {
   const resolved = resolveFraming(framing);
   const out: FrameInfo[] = [];
@@ -254,6 +325,82 @@ export function readTagged(bytes: Uint8Array, options?: TaggedOptions): Map<numb
     if (known === null || known.has(tag)) out.set(tag, payload);
   }
   return out;
+}
+
+/**
+ * One tagged field with its payload copied out of the message — the building
+ * block for preserving unknown fields across a decode/rewrite round-trip
+ * (the .NET `ScribeTaggedField` analogue).
+ */
+export interface TaggedField {
+  /** Positive, strictly increasing tag (tag 0 is reserved). */
+  tag: number;
+  /** Payload bytes copied from the message. */
+  payload: Uint8Array;
+}
+
+/**
+ * Reads every field of a tagged message in wire order, including tags this
+ * peer does not understand. Validation mirrors {@link readTagged}:
+ * strictly increasing positive tags, truncation throws.
+ */
+export function readAllFields(bytes: Uint8Array, options?: Pick<TaggedOptions, 'maxMessageLength'>): TaggedField[] {
+  if (options?.maxMessageLength !== undefined && bytes.length > options.maxMessageLength) {
+    throw new ScribeFormatError(
+      `Tagged envelope of ${bytes.length} byte(s) exceeds the maximum message length ${options.maxMessageLength}.`,
+    );
+  }
+  const reader = new WireReader(bytes);
+  const out: TaggedField[] = [];
+  let prev = 0;
+  while (!reader.atEnd) {
+    const tag = reader.readUInt32('little');
+    const length = reader.readUInt32('little');
+    if (tag === 0) throw new ScribeFormatError('Tagged envelope tag 0 is reserved.');
+    if (tag <= prev) {
+      throw new ScribeFormatError(`Tagged envelope tags must be strictly increasing (tag ${tag} after ${prev}).`);
+    }
+    prev = tag;
+    out.push({ tag, payload: reader.readBytesExact(length) });
+  }
+  return out;
+}
+
+/**
+ * Writes tagged fields in the given order: unlike {@link writeTagged} (which
+ * sorts a map), the list is emitted exactly as provided after validating
+ * strictly increasing positive tags, so unknown fields survive a
+ * decode/modify/rewrite round-trip in their original positions. Tag zero
+ * and reserved tags are refused.
+ */
+export function writeAllFields(
+  fields: Iterable<TaggedField>,
+  options?: Pick<TaggedOptions, 'reservedTags' | 'maxMessageLength'>,
+): Uint8Array {
+  const reserved = new Set(options?.reservedTags ?? []);
+  const writer = new WireWriter();
+  let prev = 0;
+  for (const field of fields) {
+    const { tag, payload } = field;
+    if (!Number.isInteger(tag) || tag <= 0) {
+      throw new ScribeFormatError(`Tagged envelope tag must be a positive integer, got ${tag}.`);
+    }
+    if (reserved.has(tag)) {
+      throw new ScribeFormatError(`Tagged envelope tag ${tag} is reserved (retired) and cannot be written.`);
+    }
+    if (tag <= prev) {
+      throw new ScribeFormatError(`Tagged envelope tags must be strictly increasing (tag ${tag} after ${prev}).`);
+    }
+    prev = tag;
+    writer.writeUInt32(tag, 'little');
+    writer.writeUInt32(payload.length, 'little');
+    writer.writeBytes(payload);
+  }
+  const bytes = writer.toBytes();
+  if (options?.maxMessageLength !== undefined && bytes.length > options.maxMessageLength) {
+    throw new ScribeFormatError(`Tagged envelope of ${bytes.length} byte(s) exceeds the maximum message length ${options.maxMessageLength}.`);
+  }
+  return bytes;
 }
 
 /**
@@ -406,7 +553,8 @@ class ChunkReader {
     if (unsigned > maxLength) {
       throw new ScribeFormatError(`Length ${unsigned} exceeds the maximum of ${maxLength} (MaxArrayLength).`);
     }
-    return this.readExact(unsigned, 'frame payload');
+    const raw = await this.readExact(unsigned, 'frame payload');
+    return framing.compression === 'lz4' ? decompressFramePayload(raw, maxLength) : raw;
   }
 
   async close(): Promise<void> {

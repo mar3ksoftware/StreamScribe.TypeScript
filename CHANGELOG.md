@@ -6,6 +6,29 @@ format is frozen and shared with the .NET implementation (see the
 in the .NET repo); this port never changes it independently. Golden vectors in
 `fixtures/golden/` (copied from the .NET repo) guard byte compatibility.
 
+## 3.3.0
+
+- Frame compression: `FramingOptions.compression: 'lz4'` wraps each frame
+  payload (VarUInt32 original length + VarUInt32 compressed length + LZ4
+  block) before the length prefix, in the sync and async framing helpers;
+  `compressFramePayload`/`decompressFramePayload` are exported. Default
+  remains none; wire bytes with the default are unchanged.
+- JSON projection: `serializeJson`/`deserializeJson` (+ `serializeJsonUnion`/
+  `deserializeJsonUnion` via the root argument) for `ModelDef`/`UnionDef` roots:
+  member names as properties, `when` members omitted when false, `optional`
+  members omitted at the type default, unions as
+  `{"tag": CaseName, "value": {...}}`, enums numeric, bytes base64,
+  guid/datetime/timespan/datetimeoffset/char strings + `{ ticks, offsetMinutes }`
+  clock-tick semantics; non-finite floats and converter members throw
+  `ScribeFormatError`.
+- Schema IDL: `parseIdl` parses the `.scribe` text grammar into
+  `{ models, enums, unions }` definitions that feed `serialize` and every
+  schema exporter. See SCHEMA-IDL in the .NET repo.
+- Tagged unknown-field preservation: `readAllFields`/`writeAllFields`
+  (+ `TaggedField`) read every field in wire order and rewrite them in the
+  given order after validation, so unknown fields survive a
+  decode/modify/rewrite round-trip.
+
 ## 3.2.0
 
 - Scanners and structured inspect (parity with .NET 3.2.0):

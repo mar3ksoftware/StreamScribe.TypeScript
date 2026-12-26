@@ -15,6 +15,8 @@ export * from './errors.js';
 export * from './float16.js';
 export * from './framing.js';
 export * from './guid.js';
+export * from './idl.js';
+export * from './json.js';
 export * from './lz4.js';
 export * from './layout.js';
 export * from './model.js';

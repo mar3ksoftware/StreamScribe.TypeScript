@@ -840,6 +840,22 @@ Remaining by-platform-shape notes:
   `Endian`, `LengthPrefix`, `TextEncoding`, `IntFormat`, `ScalarType`, `ScribeOptions`,
   `ConverterContext`
 
+## 3.3.0 additions
+
+- **Frame compression**: `FramingOptions.compression: 'lz4'` wraps each frame
+  payload (VarUInt32 original length + VarUInt32 compressed length + LZ4
+  block) in the sync and async framing helpers; `compressFramePayload` /
+  `decompressFramePayload` are exported. Default remains none.
+- **JSON projection**: `serializeJson(model, value, options?)` /
+  `deserializeJson(model, json)` for `ModelDef`/`UnionDef` roots (member names,
+  `when` omitted when false, `optional` omitted at default, unions as
+  `{tag, value}`, base64 bytes, ISO string times/guids; converter members and
+  non-finite floats throw).
+- **Schema IDL**: `parseIdl(text)` parses the `.scribe` grammar into
+  `{ models, enums, unions }` definitions for `serialize` and every exporter.
+- **Tagged preservation**: `readAllFields` / `writeAllFields` (+ `TaggedField`)
+  round-trip unknown fields in wire order.
+
 ## Build and test
 
 ```sh

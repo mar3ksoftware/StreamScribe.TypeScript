@@ -778,7 +778,11 @@ export function toCSharp(model: ModelDef | UnionDef): string {
   out += 'using System;\nusing System.Collections.Generic;\nusing StreamScribe.Serialization;\n\n';
   for (const entry of ordered) {
     if (isUnionDef(entry)) {
-      out += `// ${shortName(entry.name)} is a union of: ${sortedCases(entry).map((c) => shortName(c.model.name)).join(', ')}. On the wire it is discriminated by tag; there is no single C# class.\n\n`;
+      out += '[ScribeSerializable]\n';
+      for (const c of sortedCases(entry)) {
+        out += `[ScribeUnionCase(${c.tag}, typeof(${shortName(c.model.name)}))]\n`;
+      }
+      out += `public abstract partial class ${shortName(entry.name)}\n{\n}\n\n`;
       continue;
     }
     out += '[ScribeSerializable]\n';

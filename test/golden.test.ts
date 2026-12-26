@@ -18,8 +18,11 @@ import {
   createMutableStream,
   createStreamBuilder,
   brotliConverter,
+  compressFramePayload,
   crc32Converter,
   decodeLz4Block,
+  decompressFramePayload,
+  deserializeJson,
   decimalFromBits,
   decimalToBits,
   defineModel,
@@ -54,7 +57,9 @@ import {
   MutableStream,
   packUInt32,
   packUInt64,
+  parseIdl,
   PointerOverflowError,
+  readAllFields,
   readMessageFrameAsync,
   readMessageFrames,
   readMessagesAsync,
@@ -63,6 +68,7 @@ import {
   readTagged,
   scanFrames,
   scanTaggedFields,
+  serializeJson,
   ScribeFormatError,
   serialize,
   serializedSize,
@@ -94,6 +100,7 @@ import {
   writeMessageAsync,
   writeMessageFrame,
   writeObject,
+  writeAllFields,
   writeTagged,
   type Converter,
   type MemoryChunk,
@@ -1170,4 +1177,171 @@ test('inspectEntries mirrors the text dump lines with spans and markers', () => 
   assert.equal(level.isMarker, true);
   assert.match(level.description, /^absent:/);
   assert.equal(level.endOffset, -1);
+});
+
+// ---------------------------------------------------------------------------
+// fix153: frame LZ4 compression, JSON projection, IDL, tagged preservation.
+// ---------------------------------------------------------------------------
+
+test('lz4-compressed frames round-trip and match the [0,0] empty form', () => {
+  const framing = { compression: 'lz4' } as const;
+  const payload = new TextEncoder().encode('compressible compressible compressible payload payload');
+  const w = new WireWriter();
+  writeMessageFrame(w, payload, framing);
+  writeMessageFrame(w, new Uint8Array(0), framing);
+  const frames = readMessageFrames(w.toBytes(), undefined, framing);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[0], payload);
+  assert.deepEqual(frames[1], new Uint8Array(0));
+  assert.deepEqual(compressFramePayload(new Uint8Array(0)), Uint8Array.of(0, 0));
+  assert.deepEqual(decompressFramePayload(Uint8Array.of(0, 0)), new Uint8Array(0));
+  // Corrupt inputs throw: trailing bytes, and a declared length over the cap.
+  assert.throws(() => decompressFramePayload(Uint8Array.of(0, 0, 9)), ScribeFormatError);
+  assert.throws(() => decompressFramePayload(compressFramePayload(payload), 4), ScribeFormatError);
+});
+
+test('lz4-compressed async frames round-trip', async () => {
+  const framing = { compression: 'lz4' } as const;
+  const chunks: Uint8Array[] = [];
+  const sink = (chunk: Uint8Array) => { chunks.push(chunk); };
+  await writeMessageAsync(sink, GoldenPrimitives, { A: 42, B: 5, C: 300, D: -1, E: 'Hi', F: true }, undefined, framing);
+  await writeMessageAsync(sink, GoldenPrimitives, { A: 1, B: 2, C: 3, D: 4, E: 'again again again', F: false }, undefined, framing);
+  const got: unknown[] = [];
+  for await (const value of readMessagesAsync(chunks, GoldenPrimitives, undefined, framing)) {
+    got.push(value);
+  }
+  assert.deepEqual(got, [
+    { A: 42, B: 5, C: 300, D: -1, E: 'Hi', F: true },
+    { A: 1, B: 2, C: 3, D: 4, E: 'again again again', F: false },
+  ]);
+});
+
+const JsonInner = defineModel({
+  name: 'JsonInner',
+  fields: [
+    { name: 'Note', order: 0, type: 'string' },
+    { name: 'Score', order: 1, type: 'float64' },
+  ],
+});
+const JsonPing = defineModel({
+  name: 'JsonPing',
+  fields: [{ name: 'Seq', order: 0, type: 'int32' }],
+});
+const JsonReading = defineModel({
+  name: 'JsonReading',
+  fields: [{ name: 'Value', order: 0, type: 'int32' }],
+});
+const JsonSignal: UnionDef = { name: 'JsonSignal', cases: { 1: JsonPing, 2: JsonReading } };
+const JsonOuter = defineModel({
+  name: 'JsonOuter',
+  fields: [
+    { name: 'Id', order: 0, type: 'int32' },
+    { name: 'Enabled', order: 1, type: 'bool' },
+    { name: 'Kind', order: 2, type: 'enum', enumType: { name: 'JsonColor', underlying: 'byte', values: { Red: 1, Blue: 2 } } },
+    { name: 'Blob', order: 3, type: 'bytes' },
+    { name: 'Inner', order: 4, type: 'model', model: JsonInner },
+    { name: 'Signal', order: 5, type: 'union', union: JsonSignal },
+    { name: 'Tag', order: 6, type: 'string', optional: true },
+  ],
+});
+
+test('JSON projection round-trips models, unions, enums and base64', () => {
+  const value = {
+    Id: 42,
+    Enabled: true,
+    Kind: 2,
+    Blob: Uint8Array.of(1, 2, 250),
+    Inner: { Note: 'héllo', Score: 1.5 },
+    Signal: { tag: 2, value: { Value: -7 } },
+    Tag: '',
+  };
+  const json = serializeJson(JsonOuter, value);
+  const parsed = JSON.parse(json) as Record<string, unknown>;
+  assert.equal(parsed.Id, 42);
+  assert.equal(parsed.Blob, 'AQL6');
+  assert.deepEqual(parsed.Signal, { tag: 'JsonReading', value: { Value: -7 } });
+  assert.equal('Tag' in parsed, false); // Optional at default is omitted.
+  const back = deserializeJson<Record<string, any>>(JsonOuter, json);
+  assert.equal(back.Id, 42);
+  assert.equal(back.Kind, 2);
+  assert.deepEqual(back.Blob, Uint8Array.of(1, 2, 250));
+  assert.equal(back.Inner.Note, 'héllo');
+  assert.deepEqual(back.Signal, { tag: 2, value: { Value: -7 } });
+  assert.equal(back.Tag, '');
+  // Root union via UnionDef.
+  const unionJson = serializeJson(JsonSignal, { tag: 1, value: { Seq: 9 } });
+  assert.deepEqual(deserializeJson(JsonSignal, unionJson), { tag: 1, value: { Seq: 9 } });
+});
+
+test('JSON projection rejects non-finite floats and converter members', () => {
+  assert.throws(
+    () => serializeJson(JsonOuter, { Id: 1, Enabled: true, Kind: 1, Blob: new Uint8Array(0), Inner: { Note: 'x', Score: Infinity }, Signal: { tag: 1, value: { Seq: 1 } } }),
+    ScribeFormatError,
+  );
+  const converted = defineModel({
+    name: 'JsonConverted',
+    fields: [{ name: 'Blob', order: 0, type: 'bytes', converter: lz4Converter }],
+  });
+  assert.throws(() => serializeJson(converted, { Blob: Uint8Array.of(1) }), ScribeFormatError);
+  assert.throws(() => deserializeJson(converted, '{"Blob":"AQ=="}'), ScribeFormatError);
+});
+
+test('IDA parse builds definitions that serialize and export', () => {
+  const doc = parseIdl(`
+    # comment
+    enum Color : byte { Red = 1, Blue = 2 }
+    model Inner { 0: string note; 1: float score }
+    model Ping { 0: int32 seq }
+    union Signal { 1: Ping }
+    model Outer {
+      0: int32 id
+      1: Color kind
+      2: bytes blob
+      3: Inner inner
+      4: Signal signal
+      5: list<int32> values
+      6: bool armed
+      7: uint32 flags (bitOffset=0, bitWidth=3)
+      7: uint32 mode (bitOffset=3, bitWidth=5)
+      8: int32 extra (when="armed == true")
+      9: string tail (optional)
+    }
+  `);
+  const outer = doc.models.find((m) => m.name === 'Outer')!;
+  assert.ok(outer);
+  assert.equal(doc.enums[0].name, 'Color');
+  assert.equal(doc.unions[0].name, 'Signal');
+  const defined = defineModel(outer);
+  const value = {
+    id: 3, kind: 2, blob: Uint8Array.of(9, 8),
+    inner: { note: 'n', score: 2.5 },
+    signal: { tag: 1, value: { seq: 5 } },
+    values: [1, 2, 3], armed: true, flags: 5, mode: 17, extra: 33, tail: '',
+  };
+  const round = deserialize<typeof value>(defined, serialize(defined, value));
+  assert.deepEqual(round, value);
+  assert.match(toCSharp(defined), /\[ScribeField\(0\)\]/);
+  assert.match(toJsonSchema(defined), /"Outer"/);
+  assert.throws(() => parseIdl('model Bad { 0: nosuchtype x }'), ScribeFormatError);
+  assert.throws(() => parseIdl('model Bad { 0: int32 x (bogus=1) }'), ScribeFormatError);
+  assert.throws(() => parseIdl('model Bad { 0: int32 x; 0: int32 y }'), ScribeFormatError);
+});
+
+test('tagged preservation reads and rewrites unknown fields in order', () => {
+  const bytes = writeTagged(new Map<number, Uint8Array>([
+    [2, Uint8Array.of(20)],
+    [1, Uint8Array.of(10, 11)],
+    [9, Uint8Array.of(90)],
+  ]));
+  const fields = readAllFields(bytes);
+  assert.deepEqual(fields.map((f) => f.tag), [1, 2, 9]);
+  assert.deepEqual(fields[0].payload, Uint8Array.of(10, 11));
+  const rewritten = writeAllFields([
+    { tag: 1, payload: Uint8Array.of(10, 11) },
+    { tag: 2, payload: Uint8Array.of(21) },
+    { tag: 9, payload: Uint8Array.of(90) },
+  ]);
+  assert.deepEqual(readTagged(rewritten).get(2), Uint8Array.of(21));
+  assert.throws(() => writeAllFields([{ tag: 2, payload: new Uint8Array(0) }, { tag: 1, payload: new Uint8Array(0) }]), ScribeFormatError);
+  assert.throws(() => writeAllFields([{ tag: 0, payload: new Uint8Array(0) }]), ScribeFormatError);
 });
