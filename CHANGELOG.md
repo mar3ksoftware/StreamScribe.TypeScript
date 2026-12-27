@@ -6,6 +6,14 @@ format is frozen and shared with the .NET implementation (see the
 in the .NET repo); this port never changes it independently. Golden vectors in
 `fixtures/golden/` (copied from the .NET repo) guard byte compatibility.
 
+
+## 3.3.2
+
+- **README only:** README trimmed under npm's 64 KiB registry limit (65,953 → 63,636 bytes;
+  npm truncates the stored copy at exactly 65,536 chars, which left the 3.3.1 version page
+  with no README). Prose-only tightening — no code, API or wire-format changes.
+- **Version alignment:** aligns the TypeScript package version with .NET 3.3.2 (which carries
+  the `ScribeJson` strict UTF-8 fix; no TypeScript code changes were needed for it).
 ## 3.3.1
 
 - **Breaking (naming alignment, see `CONVENTIONS.md`):** public types renamed to the canonical cross-language names: `Converter` → `ScribeConverter`, `FrameInfo` → `ScribeFrameInfo`, `FrameLengthPrefix` → `ScribeFrameLengthPrefix`, `FramingOptions` → `ScribeFramingOptions`, `IdlDocument` → `ScribeIdlDocument`, `InspectEntry` → `ScribeInspectEntry`, `LengthPrefix` → `ScribeLengthPrefix`, `TaggedField` → `ScribeTaggedField`, `TaggedFieldInfo` → `ScribeTaggedFieldInfo`, `TextEncoding` → `ScribeTextEncoding`, `DateTimeOffsetValue` → `ScribeDateTimeOffset`, `TruncatedInputError` → `ScribeTruncatedInputError`. The 3.3.0 names no longer exist; update references.
