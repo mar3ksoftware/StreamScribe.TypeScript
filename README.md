@@ -22,19 +22,17 @@ bun add @mar3ksoftware/streamscribe
 ## Contents
 
 - [Quick start](#quick-start)
-- [Direct stream operations (no models)](#direct-stream-operations-no-models)
-  - [Two-object style: `WireWriter` / `WireReader`](#two-object-style-wirewriter--wirereader)
-  - [One-object style: `MutableStream` / `ImmutableStream` / `StreamBuilder`](#one-object-style-mutablestream--immutablestream--streambuilder)
-  - [Endianness](#endianness)
-  - [Cursor movement, bounds and try-reads](#cursor-movement-bounds-and-try-reads)
-  - [Length-prefixed strings](#length-prefixed-strings)
-  - [Checksums](#checksums)
-  - [Bit packing and bitwise helpers](#bit-packing-and-bitwise-helpers)
-  - [Chunking buffers](#chunking-buffers)
-  - [The interactive pointer](#the-interactive-pointer)
-  - [Name mapping from .NET](#name-mapping-from-net)
-- [Models](#models)
-  - [Declaring a model](#declaring-a-model)
+- [Defining models with your classes](#defining-models-with-your-classes)
+  - [Why a mapping layer?](#why-a-mapping-layer)
+  - [The wire spec](#the-wire-spec)
+  - [Mapping class fields to wire types](#mapping-class-fields-to-wire-types)
+  - [Nested models, enums and collections](#nested-models-enums-and-collections)
+  - [Unions](#unions)
+  - [Construction, defaults and absent members](#construction-defaults-and-absent-members)
+  - [Evolving a protocol safely](#evolving-a-protocol-safely)
+  - [Entry points](#entry-points)
+- [Advanced: typed rows and the schema API](#advanced-typed-rows-and-the-schema-api)
+- [Member encoding details](#member-encoding-details)
   - [Supported member types](#supported-member-types)
   - [Member options](#member-options)
   - [Integer formats](#integer-formats)
@@ -54,8 +52,21 @@ bun add @mar3ksoftware/streamscribe
   - [Diagnostics: baselines and inspection](#diagnostics-baselines-and-inspection)
   - [Exporting schemas](#exporting-schemas)
   - [Error handling](#error-handling)
+- [Direct stream operations (no models)](#direct-stream-operations-no-models)
+  - [Two-object style: `WireWriter` / `WireReader`](#two-object-style-wirewriter--wirereader)
+  - [One-object style: `MutableStream` / `ImmutableStream` / `StreamBuilder`](#one-object-style-mutablestream--immutablestream--streambuilder)
+  - [Endianness](#endianness)
+  - [Cursor movement, bounds and try-reads](#cursor-movement-bounds-and-try-reads)
+  - [Length-prefixed strings](#length-prefixed-strings)
+  - [Checksums](#checksums)
+  - [Bit packing and bitwise helpers](#bit-packing-and-bitwise-helpers)
+  - [Chunking buffers](#chunking-buffers)
+  - [The interactive pointer](#the-interactive-pointer)
+  - [Name mapping from .NET](#name-mapping-from-net)
 - [Parity with the .NET implementation](#parity-with-the-net-implementation)
 - [API summary](#api-summary)
+- [3.3.1 additions](#331-additions)
+- [3.3.0 additions](#330-additions)
 - [Build and test](#build-and-test)
 - [Project layout](#project-layout)
 - [Part of the StreamScribe family](#part-of-the-streamscribe-family)
@@ -63,325 +74,329 @@ bun add @mar3ksoftware/streamscribe
 
 ## Quick start
 
+TypeScript has no built-in attributes or runtime reflection that works the same in every
+runtime, so StreamScribe splits the job in two: **your class is your domain model**, and a
+small `defineModel` **wire spec** describes how it is encoded. Two mapper functions translate
+between them. You never hand-write row objects at call sites:
+
 ```ts
 import { defineModel, serialize, deserialize } from '@mar3ksoftware/streamscribe';
+import type { RowOf } from '@mar3ksoftware/streamscribe';
 
-const Player = defineModel({
+// 1. Your domain class — plain TypeScript, with behavior.
+class Player {
+  constructor(
+    readonly id: number,
+    readonly name: string,
+    readonly big: bigint,
+    readonly tags: string[],
+    private health: number,
+  ) {}
+
+  get hp(): number {
+    return this.health;
+  }
+
+  levelUp(): void {
+    this.health += 10;
+  }
+}
+
+// 2. The wire spec — field names/orders here ARE the wire contract.
+//    They do not have to match your class property names.
+const PlayerWire = defineModel({
   name: 'Player',
   fields: [
-    { name: 'Health', order: 0, type: 'int32' },
+    { name: 'Id', order: 0, type: 'uint32' },
     { name: 'Name', order: 1, type: 'string' },
-    { name: 'Scores', order: 2, type: 'array', element: { type: 'int32' } },
+    { name: 'Big', order: 2, type: 'uint64' },
+    { name: 'Tags', order: 3, type: 'array', element: { type: 'string' } },
+    { name: 'Health', order: 4, type: 'int32' },
   ],
 });
 
-const bytes = serialize(Player, { Health: 87, Name: 'Nova', Scores: [1, 2, 3] });
-const back = deserialize(Player, bytes);
-// { Health: 87, Name: 'Nova', Scores: [1, 2, 3] }
+type PlayerRow = RowOf<typeof PlayerWire>;
+// { Id: number; Name: string; Big: bigint; Tags: string[]; Health: number }
+
+// 3. The mapping layer — the only place that knows both shapes.
+function playerToRow(p: Player): PlayerRow {
+  return { Id: p.id, Name: p.name, Big: p.big, Tags: p.tags, Health: p.hp };
+}
+
+function playerFromRow(r: PlayerRow): Player {
+  return new Player(r.Id, r.Name, r.Big, r.Tags, r.Health);
+}
+
+// 4. Serialize / deserialize through the mappers.
+const player = new Player(7, 'Ada', 9_000_000_000n, ['a', 'b'], 87);
+const bytes = serialize(PlayerWire, playerToRow(player));
+const back = playerFromRow(deserialize(PlayerWire, bytes));
+// back instanceof Player, back.hp === 87
 ```
 
 In .NET the same model is a `[ScribeSerializable]` class — the bytes are interchangeable.
 See the cross-language sample in the main repo (`samples/CrossLanguage/`).
 
-Members serialize in ascending `order`; declaration order in the array does not matter.
-That makes the format explicit, reviewable, and stable across refactors — exactly like the
-.NET attribute model, except the schema is data instead of a code-generated class.
+Members serialize in ascending `order`; declaration order in the array does not matter. That
+makes the format explicit, reviewable, and stable across refactors — exactly like the .NET
+attribute model, except the wire spec is data paired with your class by the mapper functions
+above, instead of attributes on the class itself.
 
-## Direct stream operations (no models)
+## Defining models with your classes
 
-Everything a model does is built on a low-level stream layer, and that layer is public:
-you can read and write raw protocol bytes directly, with no model definition at all —
-the equivalent of .NET's `IWriteContext` / `IReadContext` / `IMutableStream` /
-`IImmutableStream` / `StreamBuilder` surface. There are two styles.
+### Why a mapping layer?
 
-### Two-object style: `WireWriter` / `WireReader`
+`defineModel` describes the *wire*, not your domain. Keeping a class as the domain model and
+mapping at the boundary buys you three things:
 
-`WireWriter` accumulates bytes; `WireReader` reads them back sequentially with bounds
-checking. This is the style converters use, and the fastest way to hand-roll a protocol:
+- **Behavior stays with the class.** Methods, invariants, private state, and constructor
+  logic remain ordinary TypeScript. The wire spec never leaks into your domain code.
+- **Refactors are local.** Rename a class property or reorder class fields freely — only the
+  mapper functions change. The wire spec (`name`/`order`/`type` per field) is the contract
+  other languages bind to, and it does not move.
+- **Types check end to end.** `RowOf<typeof PlayerWire>` (see
+  [Advanced: typed rows and the schema API](#advanced-typed-rows-and-the-schema-api)) gives
+  the mapper compile-time-checked row shapes in both directions.
 
-```ts
-import { WireWriter, WireReader } from '@mar3ksoftware/streamscribe';
+If you have no class — plain objects crossing a boundary, generated specs, tests — skip the
+mapper and use rows directly; the same `serialize`/`deserialize` calls apply. The mapper
+pattern is the recommended default whenever a class exists.
 
-const writer = new WireWriter();
-writer.writeUInt8(0xff);
-writer.writeInt32(0x01020304, 'big');   // explicit endian parameter
-writer.writeStringU32('hello');         // length-prefixed UTF-8 (see below)
-writer.writeVarUInt32(300);             // LEB128
-const bytes = writer.toBytes();
+Could decorators do this instead? TypeScript does have decorator syntax — the legacy
+`experimentalDecorators` flavor (with `emitDecoratorMetadata` and the `reflect-metadata`
+polyfill) and, since TypeScript 5.0, the TC39 standard decorators. Neither is a portable
+attribute system: declared types are erased at compile time, so a decorator cannot see that
+a field is a `bigint` or an array; the two flavors type-check and emit differently, the
+standard flavor is incompatible with `emitDecoratorMetadata` and does not allow parameter
+decorators; and support varies across `tsc`, esbuild, SWC, tsx, Node type-stripping, Bun,
+and browsers. A decorator-based API would therefore still spell out every wire option at the
+decoration site, add transpiler and runtime requirements for every consumer, and could not
+infer the spec from your class — it would be sugar over the same spec data. That is why the
+wire spec here is plain data paired with the class by the mapper functions. (A build-time
+code generator that scans classes and emits specs and mappers — the Dart port's approach —
+remains possible future work; it is not part of this package.)
 
-const reader = new WireReader(bytes);
-reader.readUInt8();                     // 0xff
-reader.readInt32('big');                // 0x01020304
-reader.readStringU32();                 // 'hello'
-reader.readVarUInt32();                 // 300
-reader.atEnd;                           // true
-```
-
-Method groups (both classes; every multi-byte method takes an optional
-`Endian = 'little' | 'big'` parameter — see [Endianness](#endianness)):
-
-| Group | Writer | Reader |
-|---|---|---|
-| Raw bytes | `writeBytes`, `writeSpan`, `writeFixedBytes(bytes, n)`, `writePadding(count, fill?)`, `fillWith(value)` | `readBytes(n)` (copy), `readBytesExact(n)`, `readBytesMemory(n)` (zero-copy view), `readFixedBytes(n)`, `tryReadBytes(n)`, `readInto(dest)`, `readExactly(dest)` |
-| Integers | `writeUInt8`, `writeInt8`, `writeInt16/UInt16`, `writeInt32/UInt32`, `writeInt64/UInt64` (number or bigint), `writeCharCodeUnit` | `readUInt8`, `readInt8`, `readInt16/UInt16`, `readInt32/UInt32`, `readInt64/UInt64` (bigint), `readCharCodeUnit` |
-| Wide & varints | `writeUInt24/Int24`, `writeUInt48/Int48`, `writeVarUInt32`, `writeVarInt32`, `writeSevenBitEncodedInt`, `writeLengthPrefix(count, prefix, endian?)` | `readUInt24/Int24`, `readUInt48/Int48`, `readVarUInt32`, `readVarInt32`, `readSevenBitEncodedInt`, `readLengthPrefix(prefix, endian?)` (cap-checked) |
-| Floats | `writeSingle`, `writeDouble`, `writeFloat16` / `writeHalf` | `readSingle`, `readDouble`, `readFloat16` / `readHalf` |
-| Strings | `writeStringU8`, `writeStringU16(s, endian?)`, `writeStringU32(s, endian?)` | `readStringU8`, `readStringU16(endian?)`, `readStringU32(endian?)` |
-| Special values | `writeBoolean`, `writeGuid(string)`, `writeDecimal(string\|number, endian?)`, `writeDateTime(Date, endian?)` / `writeDateTimeUtc`, `writeTimeSpan(ticks, endian?)`, `writeDateTimeOffset({ticks, offsetMinutes}, endian?)` | `readBoolean`, `readGuid`, `readDecimal`, `readDateTime` / `readDateTimeUtc`, `readTimeSpan`, `readDateTimeOffset` |
-| State | `length`, `toBytes()`, `bytesSoFar()`, `crc32()`, `crc32C()`, iteration | `length`, `position` (get/set), `remaining`, `atEnd`, `toBytes()`, `bytesSoFar()`, `byteAt(i)`, `crc32()`, `crc32C()`, iteration |
-
-Reader specifics worth knowing:
-
-- Short reads throw `TruncatedInputError` with offset/length information — never a silent
-  garbage value, never a bare `RangeError` from `DataView`.
-- `tryReadUInt8()` / `tryReadBytes(n)` return `null` instead of throwing at end of input,
-  and `tryReadBytes` is atomic: on failure the cursor does not move.
-- `bytesSoFar()` returns the bytes consumed/written before the cursor — what the CRC
-  converter checksums.
-- `toBytes()` on a reader returns *all* bytes regardless of cursor position;
-  `byteAt(index)` reads any absolute index; iterating a reader/writer yields all its bytes.
-- Length prefixes read through `readLengthPrefix` enforce the `maxArrayLength` cap
-  (default 1,000,000, set in the `WireReader` constructor).
-
-### One-object style: `MutableStream` / `ImmutableStream` / `StreamBuilder`
-
-For protocol work where you patch, seek and re-read the same buffer, use the unified
-streams — the direct analogue of .NET's `IMutableStream`/`IImmutableStream`:
+### The wire spec
 
 ```ts
-import { createMutableStream, createImmutableStream, StreamBuilder } from '@mar3ksoftware/streamscribe';
-
-const stream = createMutableStream();
-stream
-  .writeUInt32LittleEndian(0x11223344)
-  .writeStringU8('Ok');            // write methods return `this` (fluent)
-stream.length;                     // 7
-stream.position;                   // 7
-
-stream.moveTo(0);
-stream.readUInt32LittleEndian();   // 0x11223344 — same cursor serves reads
-
-// Writes overwrite at the cursor inside existing content (append only at the end):
-stream.moveTo(0).writeUInt16LittleEndian(0x5566);
-stream.toBytes();                  // 66 55 22 11 02 4F 6B  (length unchanged)
-```
-
-- `MutableStream` exposes the **entire** `WireReader` + `WireWriter` surface (every
-  method listed above, including endian pairs and `*Native` variants) plus stream
-  operations: `moveTo/moveBy/skip/skipBytes`, `alignRead`, `fillWith`, `byteAt`,
-  `toBytes()`, `bytesSoFar()`, `length/position/remaining/atEnd`, `slice(offset, count)`,
-  `clone()`, `equals(other)`, `crc32()/crc32C()`, and iteration over all bytes.
-- `fillWith(value)` overwrites every stored byte and parks the cursor at the end
-  (on an empty stream it is a no-op) — reserve-and-stamp pattern: `createMutableStream(new Uint8Array(64)).fillWith(0)`.
-- `slice(offset, count)` returns an `ImmutableStream` over a copy of that range.
-- `clone()` is a deep copy with the cursor reset to 0; `equals()` compares all bytes
-  regardless of either cursor.
-- `ImmutableStream` is a `WireReader` subclass over a private copy of its bytes, adding
-  `slice()`, `clone()` and `equals()`.
-
-Creating streams — factories, or the builder with its consume-once context (same
-semantics as .NET):
-
-```ts
-import { StreamBuilder, createStreamBuilder } from '@mar3ksoftware/streamscribe';
-
-const mutable = StreamBuilder.createMutable();                    // empty
-const mutable2 = StreamBuilder.createMutable(Uint8Array.from([1, 2, 3]));
-const immutable = StreamBuilder.createImmutable(Uint8Array.from([4, 5]));
-
-const built = StreamBuilder.getInstance()
-  .withContext(Uint8Array.from([9, 9]))
-  .buildMutableStream();      // takes the context...
-built.length;                 // 2
-builder.buildMutableStream(); // ...second build starts empty (context consumed)
-
-// Immutable builds require a context:
-createStreamBuilder().buildImmutableStream(); // throws ContextNullError
-```
-
-`createMutableStream(initial?)`, `createImmutableStream(bytes)` and
-`createStreamBuilder()` are shorthand for the statics. Passing initial bytes always
-copies them.
-
-### Endianness
-
-Byte order is an explicit `'little' | 'big'` parameter everywhere (the .NET `Endian`
-enum) — prefer it, it is required for mixed-endian protocols:
-
-```ts
-writer.writeInt32(value, 'big');    // == writeInt32BigEndian(value)
-reader.readInt32('little');         // == readInt32LittleEndian()
-writer.writeUInt24(rgb, 'big');     // 24-bit fields
-writer.writeStringU16(text, 'big'); // endian selects the prefix order
-```
-
-Every method also exists in the suffixed pair form (`writeInt16BigEndian`,
-`readUInt64LittleEndian`, `writeDoubleBigEndian`, … — 16 pairs per side) and in a
-host-order `*Native` form (`writeInt32Native`, `readDoubleNative`, …) using
-`HOST_ENDIAN` from this package. The endian-parameter form is the recommended one;
-the pairs are kept for parity and discovery.
-
-### Cursor movement, bounds and try-reads
-
-```ts
-reader.moveTo(0);          // absolute, 0..length
-reader.moveBy(-2);         // relative
-reader.skip(4);            // forward only, throws TruncatedInputError past the end
-reader.skipBytes(4);       // fluent alias
-reader.alignRead(8);       // advance to next 8-boundary, returns bytes skipped
-reader.position = 12;      // setter form of moveTo
-```
-
-Moves that would leave `0..length` throw `PointerOverflowError`
-(`Value of 12 has to be contained within the range of 0..64.`) and leave the cursor
-untouched — the same message shape as .NET's `InteractivePointer`. `MutableStream`
-shares one cursor for reads and writes, so `moveTo` affects both directions;
-`WireReader`/`WireWriter` cursors are one-directional by construction.
-
-### Length-prefixed strings
-
-UTF-8 strings with a numeric length prefix — the endian-free helpers (the .NET
-`WriteStringU8/U16/U32` extensions). The prefix is a **byte** count:
-
-```ts
-writer.writeStringU8('hi');            // 02 68 69            (1-byte length)
-writer.writeStringU16('hé', 'big');    // 00 03 68 C3 A9      (2-byte, big-endian)
-writer.writeStringU32('x');            // 01 00 00 00 78      (4-byte, little-endian)
-```
-
-Caps mirror .NET: U8 rejects payloads over 255 bytes, U16 over 65535.
-(`readStringU32` rejects lengths above `2^31 - 1` as malformed.)
-
-### Checksums
-
-```ts
-import { crc32, crc32c } from '@mar3ksoftware/streamscribe';
-
-crc32(new TextEncoder().encode('123456789'));   // 0xCBF43926 (IEEE)
-crc32c(new TextEncoder().encode('123456789'));  // 0xE3069283 (Castagnoli)
-```
-
-The same checksums are available as methods on readers, writers and streams
-(`reader.crc32()`, `stream.crc32C()`, …) — always computed over **all** bytes in the
-stream, regardless of cursor position, exactly like the .NET `Crc32()`/`Crc32C()`
-stream extensions. For CRC-of-preceding-bytes member checksums in models, use
-`crc32Converter` (see [Converters](#custom-converters)).
-
-### Bit packing and bitwise helpers
-
-For hand-packed protocol fields, two complementary helper sets:
-
-```ts
-import {
-  packUInt32, unpackUInt32, getBits, setBits, getSignedBits, setSignedBits, maskUInt32,
-  clearBit, setBit, isBitSet, extractValue, insertValue, hasFlag, setFlag, clearFlag,
-} from '@mar3ksoftware/streamscribe';
-
-// BitPack-style: fields pack least-significant-bit first, validated always.
-const packed = packUInt32([0b101, 3], [0b11, 2]);   // 0b11101
-unpackUInt32(packed, 3, 2);                          // [5, 3]
-getBits(packed, 3, 2);                               // 3
-setBits(0, 4, 3, 0b101);                             // 0b1010000
-getSignedBits(0b101, 0, 3);                          // -3 (sign-extended)
-maskUInt32(3);                                       // 0b111
-//                    …and 64-bit bigint twins: packUInt64, unpackUInt64,
-//                    getBits64, setBits64, getSignedBits64, setSignedBits64, maskUInt64.
-
-// Width-specific bitwise helpers (number = 32-bit, bigint = 64-bit):
-clearBit(0xff, 1);          // 0xfd
-isBitSet(32, 5);            // true
-extractValue(0b110110, 2, 3); // 0b101
-hasFlag(0b110, 0b100);      // true
-clearFlag(0b111, 0b010);    // 0b101 — returns the new value; assign it (JS has no ref)
-```
-
-Model bit *fields* (see [Bit fields](#bit-fields)) are the declarative version of this.
-
-### Chunking buffers
-
-```ts
-import { generateChunks, generateChunksAsyncEnumerable } from '@mar3ksoftware/streamscribe';
-
-for (const chunk of generateChunks(4096, data)) {
-  send({ offset: chunk.position, bytes: chunk.data });
-}
-
-// Streaming: consume bytes one at a time from any iterable of numbers.
-async function* byteSource() { /* …yield bytes… */ }
-for await (const chunk of generateChunksAsyncEnumerable(4096, byteSource())) { /* … */ }
-```
-
-`generateChunks` yields `{ data, position }` chunks whose `data` are **zero-copy views**
-over the source (when it is already a `Uint8Array`) — mutating the source afterwards is
-visible through the chunks, just like .NET's `ReadOnlyMemory` slices. The async form
-copies each full chunk, because its source is a byte stream. `generateChunksAsync`
-collects the sync form into an array. A non-positive chunk size throws immediately.
-
-### The interactive pointer
-
-The bounded cursor behind the streams, exported directly for protocol walkers:
-
-```ts
-import { InteractivePointer } from '@mar3ksoftware/streamscribe';
-
-const p = new InteractivePointer(0, 100);
-p.advance(); p.setOffset(41); p.setPosition(0); p.regress(); // regress can throw
-p.current; p.start; p.stop;
-p.setBoundaries(0, 50);   // throws PointerOverflowError if current would fall outside
-```
-
-Moves outside `[start, stop]` throw `PointerOverflowError` with the same messages as
-.NET, and leave the cursor untouched.
-
-### Name mapping from .NET
-
-Names differ where TypeScript idiom differs; the mapping is:
-
-| .NET | TypeScript |
-|---|---|
-| `IWriteContext` (write half) | `WireWriter`, and the write methods of `MutableStream` |
-| `IReadContext` (read half) | `WireReader`, and the read methods of `MutableStream` |
-| `IMutableStream` | `MutableStream` (also exported as type `IMutableStream`) |
-| `IImmutableStream` | `ImmutableStream` (extends `WireReader`) |
-| `IStreamContext` (`Length/Position/Remaining`, indexer, enumeration, `Equals`, `Clone`) | `length/position/remaining`, `byteAt(i)`, iteration, `equals()`, `clone()` on the streams |
-| `StreamBuilder.CreateMutable()/CreateImmutable()`, `GetInstance().WithContext(…).Build…Stream()` | `StreamBuilder.createMutable()/createImmutable()/getInstance()`, `withContext().buildMutableStream()/buildImmutableStream()`; free functions `createMutableStream()` etc. |
-| `Endian.Little/Big` | `'little' \| 'big'` |
-| `WriteInt32(v, Endian.Big)` / `WriteInt32BigEndian(v)` | `writeInt32(v, 'big')` / `writeInt32BigEndian(v)` |
-| `ScribeExtensions` (c endorsed methods on contexts) | methods on `WireWriter`/`WireReader`/`MutableStream` (`writeStringU8`, `readInto`, `alignRead`, `crc32()`, …) |
-| `ScribeStreamExtensions.WriteObject/ReadObject` | `writeObject(writerOrStream, model, value)` / `readObject(readerOrStream, model)` |
-| `BitPack` | `packUInt32`/`unpackUInt32`/… + `getBits`/`setBits`/`getSignedBits`/`setSignedBits`/`maskUInt32` (+ `64` bigint twins) |
-| `*BitwiseExtensions` (`ClearBit`, `HasFlag`, …) | `clearBit`, `setBit`, `isBitSet`, `extractValue`, `insertValue`, `hasFlag`, `setFlag`, `clearFlag` (number or bigint) |
-| `MemoryChunk` / `MemoryPartitioner` | `MemoryChunk` (`{ data, position }`) / `generateChunks`, `generateChunksAsync`, `generateChunksAsyncEnumerable` |
-| `IInteractivePointer` | `InteractivePointer` class |
-| `ContextNullException` / `PointerOverflowException` | `ContextNullError` / `PointerOverflowError` (both extend `ScribeFormatError`) |
-
-## Models
-
-The declarative layer: mark each member with a name, an `order` and a `type` — the
-analogue of `[ScribeField(order)]` on a `[ScribeSerializable]` class.
-
-### Declaring a model
-
-```ts
-import { defineModel } from '@mar3ksoftware/streamscribe';
-
-const Player = defineModel({
+const PlayerWire = defineModel({
   name: 'Player',
   fields: [
-    { name: 'Health', order: 1, type: 'int32' },
-    { name: 'Name', order: 0, type: 'string' },   // order, not array position, defines layout
+    { name: 'Id', order: 0, type: 'uint32' },
+    { name: 'Name', order: 1, type: 'string' },
+    { name: 'Score', order: 2, type: 'int32', format: 'varInt32' },
+    { name: 'Tags', order: 3, type: 'array', element: { type: 'string' } },
+    { name: 'When', order: 4, type: 'datetime' },
+    { name: 'Armed', order: 5, type: 'bool' },
+    { name: 'Yield', order: 6, type: 'int32', when: 'Armed' },
+    { name: 'Level', order: 7, type: 'int32', optional: true },
   ],
 });
 ```
 
-`defineModel` validates (duplicate orders/names, bit-group shape, `when` sources,
-missing nested definitions) and sorts fields by order. Plain object literals work too —
-`defineModel` mainly fails fast on model mistakes. Model-level `defaultEndian` /
-`defaultLengthPrefix` apply to members that don't set their own (the
-`[ScribeSerializable(DefaultEndian = …, DefaultLengthPrefix = …)]` analogue).
+- `name` is the stable wire type name (layout hashing, schema export, baselines).
+- Every field needs a unique `name` and an `order >= 0` (shared only inside bit-field
+  groups). `defineModel` validates the spec and throws `ScribeFormatError` instead of
+  producing a broken plan (duplicate orders, bad bit widths, dangling
+  `when`/`countFrom` references, converter shapes).
+- Field options (`format`, `lengthPrefix`, `fixedLength`, `bitWidth`, `countFrom`, `when`,
+  `optional`, `padAfter`, `textEncoding`, `converter`, …) are documented in full in
+  [Member options](#member-options) below; the examples in the following subsections show
+  the ones you will reach for most.
+- Model-wide defaults (`defaultEndian`, `defaultLengthPrefix`) can be set on the spec;
+  per-field values override them.
 
-For layout fingerprints and schema export to match a .NET peer, give the model (and any
-enums/unions) its .NET full type name, e.g. `name: 'MyApp.Messages.Player'`.
+### Mapping class fields to wire types
+
+Rows use canonical JavaScript values per wire type. When you write mappers, these are the
+shapes on each side of the boundary (`RowOf<D>` infers exactly this table):
+
+| Wire type | Row/class value | Notes |
+|---|---|---|
+| `bool` | `boolean` | |
+| `byte`, `sbyte`, `int16`, `uint16`, `int32`, `uint32`, `char` | `number` | `char` is a one-character `string` |
+| `int64`, `uint64`, `timespan` | `bigint` | `timespan` counts ticks |
+| `float16`, `float32`, `float64` | `number` | |
+| `string`, `guid`, `decimal` | `string` | GUID/decimal canonical string forms |
+| `bytes` | `Uint8Array` | |
+| `datetime` | `Date` | UTC milliseconds on the wire |
+| `datetimeoffset` | `{ ticks: bigint; offsetMinutes: number }` | |
+| `enum` | `number \| bigint` (underlying-dependent) | Your class may expose a TS `enum`; map via `enumDef` (below) |
+| `model` | nested row object | Recurses through the nested spec's `RowOf` |
+| `union` | `{ tag, value }` | See [Unions](#unions) |
+| `array` | `T[]` | Recurses into the element type |
+
+Practical guidance for mapper code: keep 64-bit integers as `bigint` inside your class too
+(the row side requires it), convert `Date` ↔ your time representation at the boundary, and
+copy `Uint8Array`s/`string[]`s if your class must not alias the decoded row.
+
+### Nested models, enums and collections
+
+Nested specs compose by reference, and mappers compose the same way:
+
+```ts
+const InnerWire = defineModel({
+  name: 'Inner',
+  fields: [
+    { name: 'X', order: 0, type: 'int32' },
+    { name: 'Y', order: 1, type: 'string' },
+  ],
+});
+
+const PacketWire = defineModel({
+  name: 'Packet',
+  fields: [
+    { name: 'Inner', order: 0, type: 'model', model: InnerWire },
+    { name: 'Tags', order: 1, type: 'array', element: { type: 'string' } },
+  ],
+});
+
+// class Packet { constructor(readonly inner: Inner, readonly tags: string[]) {} }
+//   innerToRow / innerFromRow map the nested class the same way as the outer one.
+```
+
+TypeScript enums become wire enums with `enumDef`, which preserves numeric values (string
+enums map by declaration ordinal) and can be reused in `when` literals:
+
+```ts
+import { enumDef } from '@mar3ksoftware/streamscribe';
+
+enum Mode { Slow, Fast }
+const modeDef = enumDef('Mode', Mode); // { Slow: 0, Fast: 1 }, underlying int32
+
+const WithMode = defineModel({
+  name: 'WithMode',
+  fields: [
+    { name: 'Mode', order: 0, type: 'enum', enumType: modeDef },
+    { name: 'Note', order: 1, type: 'string', when: 'Mode == Fast' },
+  ],
+});
+```
+
+Collections are `array` fields with an `element` spec (any wire type, recursively — models,
+enums, unions, arrays). See [Supported member types](#supported-member-types) for the full
+matrix, including jagged arrays in nested element specs.
+
+### Unions
+
+Polymorphic values are discriminated unions on the wire. `defineUnion` infers a
+discriminated value type, so your class mapping can switch on the tag:
+
+```ts
+import { defineUnion, serializeUnion, deserializeUnion } from '@mar3ksoftware/streamscribe';
+import type { UnionValueOf } from '@mar3ksoftware/streamscribe';
+
+const CircleWire = defineModel({
+  name: 'Circle',
+  fields: [{ name: 'Radius', order: 0, type: 'float64' }],
+});
+const SquareWire = defineModel({
+  name: 'Square',
+  fields: [{ name: 'Side', order: 0, type: 'float64' }],
+});
+
+const ShapeWire = defineUnion({ name: 'Shape', cases: { 1: CircleWire, 2: SquareWire } });
+type ShapeValue = UnionValueOf<typeof ShapeWire>;
+// { tag: 1; value: RowOf<typeof CircleWire> } | { tag: 2; value: RowOf<typeof SquareWire> }
+
+const bytes = serializeUnion(ShapeWire, { tag: 1, value: { Radius: 2.5 } });
+const back = deserializeUnion(ShapeWire, bytes);
+if (back.tag === 1) {
+  back.value.Radius; // 2.5 — narrowed by the tag
+}
+```
+
+A model field can also carry a union directly (`{ type: 'union', union: ShapeWire }`); its
+row type then gets the same discriminated shape. Map union values to your class hierarchy in
+the mapper functions with a `switch (value.tag)`, as above. Full rules are in
+[Polymorphism with unions](#polymorphism-with-unions).
+
+### Construction, defaults and absent members
+
+`deserialize` always returns a complete row: members absent on the wire are filled with
+their type defaults (`0`/`false`/`''`/empty array/`new Date(0)`-equivalents, `null` never
+appears for model fields). Two cases produce absence:
+
+- **`when`-gated members** whose condition over an earlier member is false. Writers may omit
+  them only in that case; readers fill the default. Absence is therefore indistinguishable
+  from an explicitly written default — design class invariants accordingly (your
+  `fromRow` mapper receives the default, not `undefined`).
+- **Trailing `optional` members** missing at end of input — the versioning mechanism: new
+  readers default new trailing fields, old payloads still read, and old readers ignore
+  trailing bytes. Note the asymmetry: *writers must still supply* `optional` members
+  (absence is a read-side tolerance for bytes from older schemas); only `when` members may
+  be omitted, and only when their condition is false.
+
+Your class constructor runs in `fromRow` with whatever defaults the row carries — give
+constructor parameters the same defaults the wire implies when that matters.
+
+### Evolving a protocol safely
+
+- **Append, never renumber.** `order` values are the wire contract. Array order in the spec
+  is irrelevant; changing a field's `order`, `name`, or `type` is a breaking change.
+- **New fields go last with `optional: true`** (or behind a `when` gate).
+- **Lock the format in tests** with a baseline — see
+  [Diagnostics: baselines and inspection](#diagnostics-baselines-and-inspection).
+
+### Entry points
+
+| Call | Returns | Notes |
+|---|---|---|
+| `serialize(model, row)` | `Uint8Array` | Row checked against `RowOf<typeof model>` for literal specs |
+| `deserialize(model, bytes)` | `RowOf<typeof model>` | Complete row, defaults filled |
+| `serializedSize(model, row)` | `number` | Exact encoded length, no bytes written |
+| `writeObject(writer, model, row, ctx)` / `readObject(reader, model, ctx)` | — / row | Into existing `WireWriter`/`WireReader` streams; see [Serializing into existing streams](#serializing-into-existing-streams) |
+| `serializeUnion(union, value)` / `deserializeUnion(union, bytes)` | `Uint8Array` / `UnionValueOf<...>` | Discriminated payloads (above) |
+| `writeModel` / `readModel` | — / row | The stream-based forms `writeObject`/`readObject` build on |
+
+## Advanced: typed rows and the schema API
+
+Everything above also works untyped — rows are just objects, and `deserialize<T>(model,
+bytes)` / plain-object rows keep working through the legacy overloads. Since 3.3.1,
+`defineModel` additionally infers the row type from the schema **literal** (const-generic
+inference — requires TypeScript ≥ 5.0) and `serialize`/`deserialize`/`readObject`/
+`serializedSize` check rows against it at compile time, with zero runtime change: the same
+schema data produces the same bytes.
+
+```ts
+const PlayerWire = defineModel({
+  name: 'Player',
+  fields: [
+    { name: 'Id', order: 0, type: 'uint32' },
+    { name: 'Name', order: 1, type: 'string' },
+    { name: 'Big', order: 2, type: 'uint64' },
+    { name: 'Tags', order: 3, type: 'array', element: { type: 'string' } },
+    { name: 'Nickname', order: 4, type: 'string', optional: true },
+  ],
+});
+
+type PlayerRow = RowOf<typeof PlayerWire>;
+// { Id: number; Name: string; Big: bigint; Tags: string[]; Nickname?: string }
+
+const row: PlayerRow = { Id: 7, Name: 'Ada', Big: 9n, Tags: ['a'] };
+const bytes = serialize(PlayerWire, row);          // row checked against PlayerRow
+const back = deserialize(PlayerWire, bytes);       // back: PlayerRow
+serialize(PlayerWire, { ...row, Id: 'seven' });    // error: Id is a number
+```
+
+Details worth knowing:
+
+- Members with `optional: true` or a `when` condition become optional properties in
+  `RowOf<D>` — readers fill their type defaults, so they are present after `deserialize`
+  even though the type marks them optional. Writers must still supply `optional` members
+  (absence is a read-side tolerance for bytes from older schemas); a `when` member may be
+  omitted only when its condition is false.
+- Non-literal specs (a `ModelDef` built programmatically, e.g. from `parseIdl`) fall back
+  to `Record<string, unknown>` rows.
+- The same inference applies to unions (`UnionValueOf<D>`, above) and to model fields of
+  union type.
+- Reach for the raw schema/row API (no class, no mapper) when schemas are dynamic or
+  generated — IDL-parsed specs, persisted schema documents, protocol bridges, and tests.
+  For hand-written domain models, the class + mapper pattern in
+  [Defining models with your classes](#defining-models-with-your-classes) is the better
+  default.
+
+## Member encoding details
 
 ### Supported member types
 
@@ -653,7 +668,7 @@ serializes into a scratch buffer to measure — it allocates the payload once (u
 Length-prefixed transport framing (WIRE-SPEC §14): `UInt32LE length + payload` by
 default, cap-checked on read (`maxArrayLength`); a clean EOF ends a stream, a truncated frame
 throws. The length prefix is configurable for byte-oriented transports whose frames carry
-1- or 2-byte lengths: pass a `FramingOptions` (`{ lengthPrefix: 'u8' | 'u16' | 'u32', endian }`)
+1- or 2-byte lengths: pass a `ScribeFramingOptions` (`{ lengthPrefix: 'u8' | 'u16' | 'u32', endian }`)
 to the framing functions below — writers throw `ScribeFormatError` when a payload exceeds the
 selected prefix's maximum, and the default remains byte-identical. This is the pipe you put on a socket between the [direct operations](#direct-stream-operations-no-models):
 
@@ -759,7 +774,7 @@ Enum literal lists in schemas need `EnumDef.values` (there is no reflection to r
 | Situation | Exception |
 |---|---|
 | Invalid model (bad orders, unsupported types/options, bad bit groups, …) | `ScribeFormatError` (alias `ScribeSerializationError`) |
-| Truncated input | `TruncatedInputError` (with offset/length info) |
+| Truncated input | `ScribeTruncatedInputError` (with offset/length info) |
 | Count/prefix exceeding `maxArrayLength`, depth exceeded | `ScribeFormatError` |
 | `countFrom` mismatch on write, CRC mismatch on read | `ScribeFormatError` |
 | Cursor move outside stream bounds | `PointerOverflowError` |
@@ -769,6 +784,274 @@ Enum literal lists in schemas need `EnumDef.values` (there is no reflection to r
 
 All of the above extend `Error` (the format/pointer/context errors share the
 `ScribeFormatError` base), so a single `catch` can discriminate by class.
+
+## Direct stream operations (no models)
+
+Everything a model does is built on a low-level stream layer, and that layer is public:
+you can read and write raw protocol bytes directly, with no model definition at all —
+the equivalent of .NET's `IWriteContext` / `IReadContext` / `IMutableStream` /
+`IImmutableStream` / `StreamBuilder` surface. There are two styles.
+
+### Two-object style: `WireWriter` / `WireReader`
+
+`WireWriter` accumulates bytes; `WireReader` reads them back sequentially with bounds
+checking. This is the style converters use, and the fastest way to hand-roll a protocol:
+
+```ts
+import { WireWriter, WireReader } from '@mar3ksoftware/streamscribe';
+
+const writer = new WireWriter();
+writer.writeUInt8(0xff);
+writer.writeInt32(0x01020304, 'big');   // explicit endian parameter
+writer.writeStringU32('hello');         // length-prefixed UTF-8 (see below)
+writer.writeVarUInt32(300);             // LEB128
+const bytes = writer.toBytes();
+
+const reader = new WireReader(bytes);
+reader.readUInt8();                     // 0xff
+reader.readInt32('big');                // 0x01020304
+reader.readStringU32();                 // 'hello'
+reader.readVarUInt32();                 // 300
+reader.atEnd;                           // true
+```
+
+Method groups (both classes; every multi-byte method takes an optional
+`Endian = 'little' | 'big'` parameter — see [Endianness](#endianness)):
+
+| Group | Writer | Reader |
+|---|---|---|
+| Raw bytes | `writeBytes`, `writeSpan`, `writeFixedBytes(bytes, n)`, `writePadding(count, fill?)`, `fillWith(value)` | `readBytes(n)` (copy), `readBytesExact(n)`, `readBytesMemory(n)` (zero-copy view), `readFixedBytes(n)`, `tryReadBytes(n)`, `readInto(dest)`, `readExactly(dest)` |
+| Integers | `writeUInt8`, `writeInt8`, `writeInt16/UInt16`, `writeInt32/UInt32`, `writeInt64/UInt64` (number or bigint), `writeCharCodeUnit` | `readUInt8`, `readInt8`, `readInt16/UInt16`, `readInt32/UInt32`, `readInt64/UInt64` (bigint), `readCharCodeUnit` |
+| Wide & varints | `writeUInt24/Int24`, `writeUInt48/Int48`, `writeVarUInt32`, `writeVarInt32`, `writeSevenBitEncodedInt`, `writeLengthPrefix(count, prefix, endian?)` | `readUInt24/Int24`, `readUInt48/Int48`, `readVarUInt32`, `readVarInt32`, `readSevenBitEncodedInt`, `readLengthPrefix(prefix, endian?)` (cap-checked) |
+| Floats | `writeSingle`, `writeDouble`, `writeFloat16` / `writeHalf` | `readSingle`, `readDouble`, `readFloat16` / `readHalf` |
+| Strings | `writeStringU8`, `writeStringU16(s, endian?)`, `writeStringU32(s, endian?)` | `readStringU8`, `readStringU16(endian?)`, `readStringU32(endian?)` |
+| Special values | `writeBoolean`, `writeGuid(string)`, `writeDecimal(string\|number, endian?)`, `writeDateTime(Date, endian?)` / `writeDateTimeUtc`, `writeTimeSpan(ticks, endian?)`, `writeDateTimeOffset({ticks, offsetMinutes}, endian?)` | `readBoolean`, `readGuid`, `readDecimal`, `readDateTime` / `readDateTimeUtc`, `readTimeSpan`, `readDateTimeOffset` |
+| State | `length`, `toBytes()`, `bytesSoFar()`, `crc32()`, `crc32C()`, iteration | `length`, `position` (get/set), `remaining`, `atEnd`, `toBytes()`, `bytesSoFar()`, `byteAt(i)`, `crc32()`, `crc32C()`, iteration |
+
+Reader specifics worth knowing:
+
+- Short reads throw `ScribeTruncatedInputError` with offset/length information — never a silent
+  garbage value, never a bare `RangeError` from `DataView`.
+- `tryReadUInt8()` / `tryReadBytes(n)` return `null` instead of throwing at end of input,
+  and `tryReadBytes` is atomic: on failure the cursor does not move.
+- `bytesSoFar()` returns the bytes consumed/written before the cursor — what the CRC
+  converter checksums.
+- `toBytes()` on a reader returns *all* bytes regardless of cursor position;
+  `byteAt(index)` reads any absolute index; iterating a reader/writer yields all its bytes.
+- Length prefixes read through `readLengthPrefix` enforce the `maxArrayLength` cap
+  (default 1,000,000, set in the `WireReader` constructor).
+
+### One-object style: `MutableStream` / `ImmutableStream` / `StreamBuilder`
+
+For protocol work where you patch, seek and re-read the same buffer, use the unified
+streams — the direct analogue of .NET's `IMutableStream`/`IImmutableStream`:
+
+```ts
+import { createMutableStream, createImmutableStream, StreamBuilder } from '@mar3ksoftware/streamscribe';
+
+const stream = createMutableStream();
+stream
+  .writeUInt32LittleEndian(0x11223344)
+  .writeStringU8('Ok');            // write methods return `this` (fluent)
+stream.length;                     // 7
+stream.position;                   // 7
+
+stream.moveTo(0);
+stream.readUInt32LittleEndian();   // 0x11223344 — same cursor serves reads
+
+// Writes overwrite at the cursor inside existing content (append only at the end):
+stream.moveTo(0).writeUInt16LittleEndian(0x5566);
+stream.toBytes();                  // 66 55 22 11 02 4F 6B  (length unchanged)
+```
+
+- `MutableStream` exposes the **entire** `WireReader` + `WireWriter` surface (every
+  method listed above, including endian pairs and `*Native` variants) plus stream
+  operations: `moveTo/moveBy/skip/skipBytes`, `alignRead`, `fillWith`, `byteAt`,
+  `toBytes()`, `bytesSoFar()`, `length/position/remaining/atEnd`, `slice(offset, count)`,
+  `clone()`, `equals(other)`, `crc32()/crc32C()`, and iteration over all bytes.
+- `fillWith(value)` overwrites every stored byte and parks the cursor at the end
+  (on an empty stream it is a no-op) — reserve-and-stamp pattern: `createMutableStream(new Uint8Array(64)).fillWith(0)`.
+- `slice(offset, count)` returns an `ImmutableStream` over a copy of that range.
+- `clone()` is a deep copy with the cursor reset to 0; `equals()` compares all bytes
+  regardless of either cursor.
+- `ImmutableStream` is a `WireReader` subclass over a private copy of its bytes, adding
+  `slice()`, `clone()` and `equals()`.
+
+Creating streams — factories, or the builder with its consume-once context (same
+semantics as .NET):
+
+```ts
+import { StreamBuilder, createStreamBuilder } from '@mar3ksoftware/streamscribe';
+
+const mutable = StreamBuilder.createMutable();                    // empty
+const mutable2 = StreamBuilder.createMutable(Uint8Array.from([1, 2, 3]));
+const immutable = StreamBuilder.createImmutable(Uint8Array.from([4, 5]));
+
+const built = StreamBuilder.getInstance()
+  .withContext(Uint8Array.from([9, 9]))
+  .buildMutableStream();      // takes the context...
+built.length;                 // 2
+builder.buildMutableStream(); // ...second build starts empty (context consumed)
+
+// Immutable builds require a context:
+createStreamBuilder().buildImmutableStream(); // throws ContextNullError
+```
+
+`createMutableStream(initial?)`, `createImmutableStream(bytes)` and
+`createStreamBuilder()` are shorthand for the statics. Passing initial bytes always
+copies them.
+
+### Endianness
+
+Byte order is an explicit `'little' | 'big'` parameter everywhere (the .NET `Endian`
+enum) — prefer it, it is required for mixed-endian protocols:
+
+```ts
+writer.writeInt32(value, 'big');    // == writeInt32BigEndian(value)
+reader.readInt32('little');         // == readInt32LittleEndian()
+writer.writeUInt24(rgb, 'big');     // 24-bit fields
+writer.writeStringU16(text, 'big'); // endian selects the prefix order
+```
+
+Every method also exists in the suffixed pair form (`writeInt16BigEndian`,
+`readUInt64LittleEndian`, `writeDoubleBigEndian`, … — 16 pairs per side) and in a
+host-order `*Native` form (`writeInt32Native`, `readDoubleNative`, …) using
+`HOST_ENDIAN` from this package. The endian-parameter form is the recommended one;
+the pairs are kept for parity and discovery.
+
+### Cursor movement, bounds and try-reads
+
+```ts
+reader.moveTo(0);          // absolute, 0..length
+reader.moveBy(-2);         // relative
+reader.skip(4);            // forward only, throws ScribeTruncatedInputError past the end
+reader.skipBytes(4);       // fluent alias
+reader.alignRead(8);       // advance to next 8-boundary, returns bytes skipped
+reader.position = 12;      // setter form of moveTo
+```
+
+Moves that would leave `0..length` throw `PointerOverflowError`
+(`Value of 12 has to be contained within the range of 0..64.`) and leave the cursor
+untouched — the same message shape as .NET's `InteractivePointer`. `MutableStream`
+shares one cursor for reads and writes, so `moveTo` affects both directions;
+`WireReader`/`WireWriter` cursors are one-directional by construction.
+
+### Length-prefixed strings
+
+UTF-8 strings with a numeric length prefix — the endian-free helpers (the .NET
+`WriteStringU8/U16/U32` extensions). The prefix is a **byte** count:
+
+```ts
+writer.writeStringU8('hi');            // 02 68 69            (1-byte length)
+writer.writeStringU16('hé', 'big');    // 00 03 68 C3 A9      (2-byte, big-endian)
+writer.writeStringU32('x');            // 01 00 00 00 78      (4-byte, little-endian)
+```
+
+Caps mirror .NET: U8 rejects payloads over 255 bytes, U16 over 65535.
+(`readStringU32` rejects lengths above `2^31 - 1` as malformed.)
+
+### Checksums
+
+```ts
+import { crc32, crc32c } from '@mar3ksoftware/streamscribe';
+
+crc32(new TextEncoder().encode('123456789'));   // 0xCBF43926 (IEEE)
+crc32c(new TextEncoder().encode('123456789'));  // 0xE3069283 (Castagnoli)
+```
+
+The same checksums are available as methods on readers, writers and streams
+(`reader.crc32()`, `stream.crc32C()`, …) — always computed over **all** bytes in the
+stream, regardless of cursor position, exactly like the .NET `Crc32()`/`Crc32C()`
+stream extensions. For CRC-of-preceding-bytes member checksums in models, use
+`crc32Converter` (see [Converters](#custom-converters)).
+
+### Bit packing and bitwise helpers
+
+For hand-packed protocol fields, two complementary helper sets:
+
+```ts
+import {
+  packUInt32, unpackUInt32, getBits, setBits, getSignedBits, setSignedBits, maskUInt32,
+  clearBit, setBit, isBitSet, extractValue, insertValue, hasFlag, setFlag, clearFlag,
+} from '@mar3ksoftware/streamscribe';
+
+// BitPack-style: fields pack least-significant-bit first, validated always.
+const packed = packUInt32([0b101, 3], [0b11, 2]);   // 0b11101
+unpackUInt32(packed, 3, 2);                          // [5, 3]
+getBits(packed, 3, 2);                               // 3
+setBits(0, 4, 3, 0b101);                             // 0b1010000
+getSignedBits(0b101, 0, 3);                          // -3 (sign-extended)
+maskUInt32(3);                                       // 0b111
+//                    …and 64-bit bigint twins: packUInt64, unpackUInt64,
+//                    getBits64, setBits64, getSignedBits64, setSignedBits64, maskUInt64.
+
+// Width-specific bitwise helpers (number = 32-bit, bigint = 64-bit):
+clearBit(0xff, 1);          // 0xfd
+isBitSet(32, 5);            // true
+extractValue(0b110110, 2, 3); // 0b101
+hasFlag(0b110, 0b100);      // true
+clearFlag(0b111, 0b010);    // 0b101 — returns the new value; assign it (JS has no ref)
+```
+
+Model bit *fields* (see [Bit fields](#bit-fields)) are the declarative version of this.
+
+### Chunking buffers
+
+```ts
+import { generateChunks, generateChunksAsyncEnumerable } from '@mar3ksoftware/streamscribe';
+
+for (const chunk of generateChunks(4096, data)) {
+  send({ offset: chunk.position, bytes: chunk.data });
+}
+
+// Streaming: consume bytes one at a time from any iterable of numbers.
+async function* byteSource() { /* …yield bytes… */ }
+for await (const chunk of generateChunksAsyncEnumerable(4096, byteSource())) { /* … */ }
+```
+
+`generateChunks` yields `{ data, position }` chunks whose `data` are **zero-copy views**
+over the source (when it is already a `Uint8Array`) — mutating the source afterwards is
+visible through the chunks, just like .NET's `ReadOnlyMemory` slices. The async form
+copies each full chunk, because its source is a byte stream. `generateChunksAsync`
+collects the sync form into an array. A non-positive chunk size throws immediately.
+
+### The interactive pointer
+
+The bounded cursor behind the streams, exported directly for protocol walkers:
+
+```ts
+import { InteractivePointer } from '@mar3ksoftware/streamscribe';
+
+const p = new InteractivePointer(0, 100);
+p.advance(); p.setOffset(41); p.setPosition(0); p.regress(); // regress can throw
+p.current; p.start; p.stop;
+p.setBoundaries(0, 50);   // throws PointerOverflowError if current would fall outside
+```
+
+Moves outside `[start, stop]` throw `PointerOverflowError` with the same messages as
+.NET, and leave the cursor untouched.
+
+### Name mapping from .NET
+
+Names differ where TypeScript idiom differs; the mapping is:
+
+| .NET | TypeScript |
+|---|---|
+| `IWriteContext` (write half) | `WireWriter`, and the write methods of `MutableStream` |
+| `IReadContext` (read half) | `WireReader`, and the read methods of `MutableStream` |
+| `IMutableStream` | `MutableStream` (also exported as type `IMutableStream`) |
+| `IImmutableStream` | `ImmutableStream` (extends `WireReader`) |
+| `IStreamContext` (`Length/Position/Remaining`, indexer, enumeration, `Equals`, `Clone`) | `length/position/remaining`, `byteAt(i)`, iteration, `equals()`, `clone()` on the streams |
+| `StreamBuilder.CreateMutable()/CreateImmutable()`, `GetInstance().WithContext(…).Build…Stream()` | `StreamBuilder.createMutable()/createImmutable()/getInstance()`, `withContext().buildMutableStream()/buildImmutableStream()`; free functions `createMutableStream()` etc. |
+| `Endian.Little/Big` | `'little' \| 'big'` |
+| `WriteInt32(v, Endian.Big)` / `WriteInt32BigEndian(v)` | `writeInt32(v, 'big')` / `writeInt32BigEndian(v)` |
+| `ScribeExtensions` (c endorsed methods on contexts) | methods on `WireWriter`/`WireReader`/`MutableStream` (`writeStringU8`, `readInto`, `alignRead`, `crc32()`, …) |
+| `ScribeStreamExtensions.WriteObject/ReadObject` | `writeObject(writerOrStream, model, value)` / `readObject(readerOrStream, model)` |
+| `BitPack` | `packUInt32`/`unpackUInt32`/… + `getBits`/`setBits`/`getSignedBits`/`setSignedBits`/`maskUInt32` (+ `64` bigint twins) |
+| `*BitwiseExtensions` (`ClearBit`, `HasFlag`, …) | `clearBit`, `setBit`, `isBitSet`, `extractValue`, `insertValue`, `hasFlag`, `setFlag`, `clearFlag` (number or bigint) |
+| `MemoryChunk` / `MemoryPartitioner` | `MemoryChunk` (`{ data, position }`) / `generateChunks`, `generateChunksAsync`, `generateChunksAsyncEnumerable` |
+| `IInteractivePointer` | `InteractivePointer` class |
+| `ContextNullException` / `PointerOverflowException` | `ContextNullError` / `PointerOverflowError` (both extend `ScribeFormatError`) |
 
 ## Parity with the .NET implementation
 
@@ -788,7 +1071,7 @@ counterpart (see the [name mapping](#name-mapping-from-net)):
 | Converters (CRC32, LZ4, Brotli, named registry) | `crc32Converter`, `lz4Converter`, `brotliConverter`, `registerConverter` — full parity (see codec note below) |
 | Framing, tagged envelopes, handshake (`ScribeProtocol`) | sync + async-chunk framing, `writeTagged`/`readTagged`, `layoutHash`/`fingerprint`/`ensureCompatible` — full parity |
 | Diagnostics (`ScribeDebug`: layout, hash, baseline, inspect), `ScribeSchema` | `dumpLayout`, `layoutHash`, `dumpBaseline`/`verifyBaseline`/`baselinesMatch`, `inspect`/`inspectEntries`, `scanFrames`/`scanTaggedFields`, `toJsonSchema`/`toTypeScript`/`toPython`/`toGo`/`toRust`/`toDart`/`toKotlin` — full parity |
-| Source generator + analyzer + code fixes (compile-time layer, SS1001–SS1016) | **Not ported, by platform shape** — TypeScript has no Roslyn; models are data definitions validated at `defineModel` time. There is no compile-time enforcement to mirror. |
+| Source generator + analyzer + code fixes (compile-time layer, SS1001–SS1016) | **Not ported, by platform shape** — TypeScript has no Roslyn; models are data definitions validated at `defineModel` time (3.3.1 adds const-generic typed rows, `RowOf<D>`, so row shapes are still compile-time checked). There is no analyzer layer to mirror. |
 | `streamscribe` CLI tool | **Not ported as a binary** — its operations (inspect/schema/baseline/handshake) are library functions above; wrap them in your own script/CI step. |
 | `IBufferWriter<byte>` / span-pinning fast paths (`SerializeToSpan`, `TrySerializeToSpan`, `Deserialize<T>(ReadOnlySpan)`) | **Adapted** — JS has no caller-owned spans to pin into; `serialize` returns a fresh `Uint8Array`, `deserialize` accepts any `Uint8Array` (including views into larger buffers), and `readBytesMemory` gives zero-copy views. `GetSerializedSize` maps to `serializedSize` (allocates; see above). |
 | Legacy reversed string encodings (`WriteStringBigEndian/LittleEndian`, `[Obsolete]` in .NET) | **Not ported** — obsolete upstream; use `writeStringU8/U16/U32`. |
@@ -820,8 +1103,8 @@ Remaining by-platform-shape notes:
   `extractValue`, `insertValue`, `hasFlag`, `setFlag`, `clearFlag`, `hasNoFlag`
 - **Chunks & pointer**: `generateChunks`, `generateChunksAsync`, `generateChunksAsyncEnumerable`,
   `MemoryChunk` type, `InteractivePointer` (+ `IInteractivePointer` type)
-- **Models**: `defineModel`, `serialize`, `deserialize`, `writeObject`, `readObject`,
-  `serializedSize`, `serializeUnion`, `deserializeUnion`
+- **Models**: `defineModel` (const-generic typed rows since 3.3.1), `serialize`, `deserialize`,
+  `writeObject`, `readObject`, `serializedSize`, `serializeUnion`, `deserializeUnion`
 - **Diagnostics**: `dumpLayout`, `layoutHash`, `fingerprint`, `ensureCompatible`,
   `dumpBaseline`, `verifyBaseline`, `baselinesMatch`, `inspect`
 - **Schema export**: `toJsonSchema`, `toTypeScript`, `toPython`, `toGo`, `toRust`, `toDart`, `toKotlin`, `toCSharp`, `toProto`, `toTypeScriptModel`, `toPythonModel`, `toGoModel` (annotated model definitions for TypeScript, Python and Go)
@@ -833,16 +1116,26 @@ Remaining by-platform-shape notes:
   `readMessageFrameAsync`, `readMessageFramesAsync`, `writeMessageAsync`,
   `readMessageAsync`, `readMessagesAsync`, `writeTagged`, `readTagged`
 - **Converters**: `crc32Converter`, `lz4Converter`, `makeLz4Converter`, `brotliConverter`,
-  `makeBrotliConverter`, `registerConverter`, `resolveNamedConverter`, `Converter` interface
-- **Errors**: `ScribeFormatError` (alias `ScribeSerializationError`), `TruncatedInputError`,
+  `makeBrotliConverter`, `registerConverter`, `resolveNamedConverter`, `ScribeConverter` interface
+- **Errors**: `ScribeFormatError` (alias `ScribeSerializationError`), `ScribeTruncatedInputError`,
   `PointerOverflowError`, `ContextNullError`, `ScribeHandshakeError`
 - **Types**: `ModelDef`, `FieldDef`, `TypeOptions`, `UnionDef`, `UnionValue`, `EnumDef`,
-  `Endian`, `LengthPrefix`, `TextEncoding`, `IntFormat`, `ScalarType`, `ScribeOptions`,
-  `ConverterContext`
+  `Endian`, `ScribeLengthPrefix`, `ScribeTextEncoding`, `IntFormat`, `ScalarType`, `ScribeOptions`,
+  `ConverterContext`; typed rows (3.3.1): `ModelDefSpec`, `FieldDefSpec`, `TypeOptionsSpec`,
+  `RowOf`, `RowValueOf`, `ScalarRowValue`, `ScribeDateTimeOffset`
+
+## 3.3.1 additions
+
+- **Typed rows**: `defineModel` is const-generic — the schema literal
+  infers its row type (`RowOf<D>`), and `serialize` / `deserialize` /
+  `readObject` / `serializedSize` check row shapes at compile time
+  (requires TypeScript ≥ 5.0). Type-level only; wire bytes and all
+  pre-3.3.1 call shapes are unchanged (legacy overloads keep
+  `deserialize<T>(...)` and plain-object rows working).
 
 ## 3.3.0 additions
 
-- **Frame compression**: `FramingOptions.compression: 'lz4'` wraps each frame
+- **Frame compression**: `ScribeFramingOptions.compression: 'lz4'` wraps each frame
   payload (VarUInt32 original length + VarUInt32 compressed length + LZ4
   block) in the sync and async framing helpers; `compressFramePayload` /
   `decompressFramePayload` are exported. Default remains none.
@@ -853,7 +1146,7 @@ Remaining by-platform-shape notes:
   non-finite floats throw).
 - **Schema IDL**: `parseIdl(text)` parses the `.scribe` grammar into
   `{ models, enums, unions }` definitions for `serialize` and every exporter.
-- **Tagged preservation**: `readAllFields` / `writeAllFields` (+ `TaggedField`)
+- **Tagged preservation**: `readAllFields` / `writeAllFields` (+ `ScribeTaggedField`)
   round-trip unknown fields in wire order.
 
 ## Build and test
@@ -883,13 +1176,20 @@ inspection, framing (including 1-byte-chunk async streams), converters, and the 
 stream operations documented above. If a vector ever changes, the protocol changed —
 ports never change it independently.
 
+On top of that, `test/conformance.test.ts` runs the cross-language conformance corpus
+(`fixtures/conformance/corpus.json`, 30 cases shared byte-identically with every port —
+see `CONFORMANCE.md` / `CONVENTIONS.md`): every case must encode/decode byte-identically, every proper
+prefix of the non-optional cases must throw, every single-bit flip must throw or change
+the decoded value, crafted length/depth bombs must be rejected, and seeded random rows
+must round-trip.
+
 ## Project layout
 
 ```
 src/
   index.ts        barrel export
-  types.ts        Endian, LengthPrefix, TextEncoding, ModelDef/FieldDef, HOST_ENDIAN
-  errors.ts       ScribeFormatError, TruncatedInputError, PointerOverflowError, ContextNullError, caps
+  types.ts        Endian, ScribeLengthPrefix, ScribeTextEncoding, ModelDef/FieldDef, HOST_ENDIAN
+  errors.ts       ScribeFormatError, ScribeTruncatedInputError, PointerOverflowError, ContextNullError, caps
   writer.ts       WireWriter (append-only byte accumulation, all primitive codecs)
   reader.ts       WireReader (sequential bounded reads, cursor movement, try-reads)
   stream.ts       MutableStream / ImmutableStream / StreamBuilder (+ factories)
@@ -915,19 +1215,38 @@ src/
   options.ts      ScribeOptions resolution
   bytes.ts, decimal.ts, float16.ts, guid.ts   leaf codecs
 test/golden.test.ts
+test/conformance.test.ts   cross-language corpus + hardening sweeps (see CONFORMANCE.md)
 fixtures/golden/*.bin   frozen .NET wire vectors
+fixtures/conformance/corpus.json   shared conformance corpus (all ports)
 ```
 
 ## Part of the StreamScribe family
 
 This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
 developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
-Each language port lives in its own repository: `StreamScribe` is published on NuGet;
-this package (`@mar3ksoftware/streamscribe`) is published on npm. The wire format is shared and defined by
-the golden vectors; ports never change it independently. Sibling ports: Python
-(`streamscribe` on PyPI) and Go ([StreamScribe.Go](https://github.com/mar3ksoftware/StreamScribe.Go),
-module `github.com/mar3ksoftware/streamscribe-go/v3`).
+This package (`@mar3ksoftware/streamscribe`) is published on [npm](https://www.npmjs.com/package/@mar3ksoftware/streamscribe).
+Each language port lives in its own repository and publishes independently;
+the wire format is shared, defined by the WIRE-SPEC and golden vectors in the .NET repo,
+and ports never change it independently.
 
+- **.NET** — [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) on
+  [NuGet](https://www.nuget.org/packages/StreamScribe) (tool:
+  [StreamScribe.Tool](https://www.nuget.org/packages/StreamScribe.Tool))
+- **TypeScript** — [StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript)
+  on [npm](https://www.npmjs.com/package/@mar3ksoftware/streamscribe)
+- **Python** — [StreamScribe.Python](https://github.com/mar3ksoftware/StreamScribe.Python)
+  on [PyPI](https://pypi.org/project/streamscribe/)
+- **Go** — [StreamScribe.Go](https://github.com/mar3ksoftware/StreamScribe.Go) on
+  [pkg.go.dev](https://pkg.go.dev/github.com/mar3ksoftware/streamscribe-go/v3)
+- **Dart** — [StreamScribe.Dart](https://github.com/mar3ksoftware/StreamScribe.Dart) on
+  [pub.dev](https://pub.dev/packages/streamscribe) (generator:
+  [streamscribe_generator](https://pub.dev/packages/streamscribe_generator))
+- **Rust** — [StreamScribe.Rust](https://github.com/mar3ksoftware/StreamScribe.Rust) on
+  [crates.io](https://crates.io/crates/streamscribe) (derive macro:
+  [streamscribe-derive](https://crates.io/crates/streamscribe-derive), API docs:
+  [docs.rs](https://docs.rs/streamscribe))
+- **Java** — [StreamScribe.Java](https://github.com/mar3ksoftware/StreamScribe.Java) on
+  [Maven Central](https://central.sonatype.com/artifact/io.github.mar3ksoftware/streamscribe)
 ## License
 
 GPL-3.0-only — see `LICENSE.txt`. (Same license as the .NET implementation; if that matters for

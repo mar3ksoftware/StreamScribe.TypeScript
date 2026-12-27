@@ -1,6 +1,6 @@
 {
   "name": "@mar3ksoftware/streamscribe",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "TypeScript port of StreamScribe: schema-driven binary serialization, byte-compatible with the .NET implementation (docs/WIRE-SPEC.md).",
   "license": "GPL-3.0-only",
   "repository": {
@@ -34,8 +34,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/test/golden.test.js",
-    "test:bun": "bun test test/golden.test.ts",
+    "test": "npm run build && node --test dist/test/golden.test.js dist/test/typed-rows.test.js dist/test/conformance.test.js",
+    "test:bun": "bun test test/golden.test.ts test/typed-rows.test.ts test/conformance.test.ts",
     "prepack": "npm run build"
   },
   "devDependencies": {

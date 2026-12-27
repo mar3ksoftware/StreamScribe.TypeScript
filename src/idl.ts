@@ -18,7 +18,7 @@ import { ScribeFormatError } from './errors.js';
 import type { EnumDef, FieldDef, ModelDef, ScalarType, TypeOptions, UnionDef } from './types.js';
 
 /** A parsed IDL document: model, enum and union definitions in source order per kind. */
-export interface IdlDocument {
+export interface ScribeIdlDocument {
   /** Model definitions (pass through `defineModel` before use if desired). */
   models: ModelDef[];
   /** Enum definitions (each carries its declared `name`). */
@@ -144,7 +144,7 @@ interface RawIdlUnion {
  * unknown types or options, duplicate declarations/orders, and invalid
  * enum/union shapes.
  */
-export function parseIdl(text: string): IdlDocument {
+export function parseIdl(text: string): ScribeIdlDocument {
   const tokens = tokenizeIdl(text);
   let pos = 0;
   const peek = (): IdlToken => tokens[pos];

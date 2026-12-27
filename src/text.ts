@@ -3,13 +3,13 @@
 // endianness (as in .NET). Unmappable characters become '?' on encode,
 // like the .NET fallback encoders.
 
-import { isLittleEndian, type Endian, type TextEncoding } from './types.js';
+import { isLittleEndian, type Endian, type ScribeTextEncoding } from './types.js';
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8'); // replacement fallback, like .NET Encoding.UTF8
 
 /** Encodes text to bytes in the given encoding (.NET-compatible fallbacks: '?' for unmappable). */
-export function encodeText(text: string, encoding: TextEncoding, endian: Endian): Uint8Array {
+export function encodeText(text: string, encoding: ScribeTextEncoding, endian: Endian): Uint8Array {
   switch (encoding) {
     case 'utf8':
       return utf8Encoder.encode(text);
@@ -48,7 +48,7 @@ export function encodeText(text: string, encoding: TextEncoding, endian: Endian)
 }
 
 /** Decodes bytes in the given encoding (invalid sequences are replaced, as in .NET). */
-export function decodeText(bytes: Uint8Array, encoding: TextEncoding, endian: Endian): string {
+export function decodeText(bytes: Uint8Array, encoding: ScribeTextEncoding, endian: Endian): string {
   switch (encoding) {
     case 'utf8':
       return utf8Decoder.decode(bytes);
@@ -87,7 +87,7 @@ export function decodeText(bytes: Uint8Array, encoding: TextEncoding, endian: En
  * payload is cut at the first NUL byte (UTF-16: first zero code unit), so
  * zero padding written by the encoder is not part of the string.
  */
-export function decodeFixedText(bytes: Uint8Array, encoding: TextEncoding, endian: Endian): string {
+export function decodeFixedText(bytes: Uint8Array, encoding: ScribeTextEncoding, endian: Endian): string {
   if (encoding === 'utf16') {
     let end = bytes.length & ~1;
     for (let i = 0; i + 1 < bytes.length; i += 2) {

@@ -13,15 +13,15 @@ import {
   DEFAULT_MAX_ARRAY_LENGTH,
   PointerOverflowError,
   ScribeFormatError,
-  TruncatedInputError,
+  ScribeTruncatedInputError,
 } from './errors.js';
 import { WireReader } from './reader.js';
-import type { Endian, LengthPrefix } from './types.js';
+import type { Endian, ScribeLengthPrefix } from './types.js';
 import { WireWriter } from './writer.js';
 
 function checkByteIndex(index: number, length: number): void {
   if (!Number.isInteger(index) || index < 0 || index >= length) {
-    throw new TruncatedInputError(`Index ${index} is outside the stream (length ${length}).`);
+    throw new ScribeTruncatedInputError(`Index ${index} is outside the stream (length ${length}).`);
   }
 }
 
@@ -148,13 +148,13 @@ export class MutableStream {
     return this.moveTo(this.pos + offset);
   }
 
-  /** Skips `count` bytes ahead. Throws TruncatedInputError past the end. */
+  /** Skips `count` bytes ahead. Throws ScribeTruncatedInputError past the end. */
   skip(count: number): this {
     if (!Number.isInteger(count) || count < 0) {
       throw new ScribeFormatError(`Cannot skip a negative number of bytes (${count}).`);
     }
     if (this.pos + count > this.len) {
-      throw new TruncatedInputError(
+      throw new ScribeTruncatedInputError(
         `Truncated input: wanted ${count} byte(s) at offset ${this.pos} (length ${this.len}).`,
       );
     }
@@ -287,7 +287,7 @@ export class MutableStream {
   /** Writes a seven-bit-encoded integer at the cursor. */
   writeSevenBitEncodedInt(value: number): this { return this.writeWith((w) => w.writeSevenBitEncodedInt(value)); }
   /** Writes a length prefix at the cursor. */
-  writeLengthPrefix(count: number, prefix: LengthPrefix, endian: Endian = 'little'): this {
+  writeLengthPrefix(count: number, prefix: ScribeLengthPrefix, endian: Endian = 'little'): this {
     return this.writeWith((w) => w.writeLengthPrefix(count, prefix, endian));
   }
   /** Writes a GUID at the cursor. */
@@ -375,7 +375,7 @@ export class MutableStream {
 
   /** Reads raw bytes at the cursor. */
   readBytes(count: number): Uint8Array { return this.readWith((r) => r.readBytes(count)); }
-  /** Reads exactly `count` bytes or throws `TruncatedInputError`. */
+  /** Reads exactly `count` bytes or throws `ScribeTruncatedInputError`. */
   readBytesExact(count: number): Uint8Array { return this.readWith((r) => r.readBytesExact(count)); }
   /** Reads `count` bytes. */
   readBytesMemory(count: number): Uint8Array { return this.readWith((r) => r.readBytesMemory(count)); }
@@ -387,7 +387,7 @@ export class MutableStream {
   tryReadBytes(count: number): Uint8Array | null { return this.readWith((r) => r.tryReadBytes(count)); }
   /** Reads as many bytes as fit into `destination`, returning the count copied. */
   readInto(destination: Uint8Array): number { return this.readWith((r) => r.readInto(destination)); }
-  /** Reads exactly `destination.length` bytes into `destination`, throwing `TruncatedInputError` on short input. */
+  /** Reads exactly `destination.length` bytes into `destination`, throwing `ScribeTruncatedInputError` on short input. */
   readExactly(destination: Uint8Array): void { this.readWith((r) => r.readExactly(destination)); }
   /** Reads an unsigned 8-bit integer (byte) at the cursor. */
   readUInt8(): number { return this.readWith((r) => r.readUInt8()); }
@@ -432,7 +432,7 @@ export class MutableStream {
   /** Reads a seven-bit-encoded integer at the cursor. */
   readSevenBitEncodedInt(): number { return this.readWith((r) => r.readSevenBitEncodedInt()); }
   /** Reads a length prefix at the cursor. */
-  readLengthPrefix(prefix: LengthPrefix, endian: Endian = 'little'): number {
+  readLengthPrefix(prefix: ScribeLengthPrefix, endian: Endian = 'little'): number {
     return this.readWith((r) => r.readLengthPrefix(prefix, endian));
   }
   /** Returns `count` after validating it against the maximum array length cap (throws `ScribeFormatError` when exceeded). */

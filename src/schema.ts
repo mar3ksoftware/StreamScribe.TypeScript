@@ -109,7 +109,7 @@ function appendElementSchema(t: TypeOptions): string {
 }
 
 function appendMemberSchema(field: FieldDef): string {
-  // Converter members are Primitive-kind in .NET: schema follows the member type.
+  // ScribeConverter members are Primitive-kind in .NET: schema follows the member type.
   if ((field.converter || field.converterName !== undefined) && field.type !== 'custom') {
     const { converter: _converter, converterName: _converterName, ...rest } = field;
     return appendTypeSchema(rest);
@@ -755,7 +755,7 @@ function csharpFieldAttr(field: FieldDef): string {
   if (field.optional === true) parts.push('Optional = true');
   if (field.padAfter) parts.push(`PadAfter = ${field.padAfter}`);
   if (field.fixedLength) parts.push(`FixedLength = ${field.fixedLength}`);
-  // Format/LengthPrefix/TextEncoding: emitted only when explicitly set on the
+  // Format/ScribeLengthPrefix/ScribeTextEncoding: emitted only when explicitly set on the
   // field (the resolved framing default is never stamped).
   if (field.format && CSHARP_FORMATS[field.format]) {
     parts.push(`Format = ScribeFormat.${CSHARP_FORMATS[field.format]}`);

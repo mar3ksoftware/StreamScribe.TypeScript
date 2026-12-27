@@ -10,7 +10,7 @@ import type {
   CodecContext,
   Endian,
   FieldDef,
-  LengthPrefix,
+  ScribeLengthPrefix,
   ModelHooks,
   TypeOptions,
   UnionValue,
@@ -28,7 +28,7 @@ function asUint8Array(value: unknown, label: string): Uint8Array {
 /** Defaults a member inherits when it does not specify its own: byte order and string/bytes/collection length prefix. */
 export interface TypedEnv {
   endian: Endian;
-  prefix: LengthPrefix;
+  prefix: ScribeLengthPrefix;
 }
 
 /**
@@ -246,7 +246,7 @@ function readCount(
   }
   const prefix = t.lengthPrefix ?? env.prefix;
   if (prefix === 'none') {
-    throw new ScribeFormatError(`${label} uses LengthPrefix.None without FixedLength/CountFrom; its length cannot be framed.`);
+    throw new ScribeFormatError(`${label} uses ScribeLengthPrefix.None without FixedLength/CountFrom; its length cannot be framed.`);
   }
   return reader.readLengthPrefix(prefix, endian);
 }

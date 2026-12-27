@@ -91,7 +91,7 @@ import {
   toRust,
   toTypeScript,
   toTypeScriptModel,
-  TruncatedInputError,
+  ScribeTruncatedInputError,
   unpackUInt32,
   unpackUInt64,
   WireReader,
@@ -102,7 +102,7 @@ import {
   writeObject,
   writeAllFields,
   writeTagged,
-  type Converter,
+  type ScribeConverter,
   type MemoryChunk,
   type ModelDef,
   type UnionDef,
@@ -370,7 +370,7 @@ test('message framing round-trips and truncated frames throw', () => {
   assert.equal(frames.length, 2);
   assert.deepEqual([...frames[0]], [1, 2, 3]);
   assert.equal(new TextDecoder().decode(frames[1]), 'second');
-  assert.throws(() => readMessageFrames(Uint8Array.of(5, 0, 0, 0, 1)), TruncatedInputError);
+  assert.throws(() => readMessageFrames(Uint8Array.of(5, 0, 0, 0, 1)), ScribeTruncatedInputError);
 });
 
 test('framing length prefix is configurable (u8/u16, both endians) with overflow guards', async () => {
@@ -408,7 +408,7 @@ test('framing length prefix is configurable (u8/u16, both endians) with overflow
   // Truncated U16 header (single byte then EOF) throws.
   await assert.rejects(
     () => readMessageFrameAsync((async function* () { yield Uint8Array.of(1); })(), undefined, { lengthPrefix: 'u16' }),
-    TruncatedInputError,
+    ScribeTruncatedInputError,
   );
 });
 
@@ -478,10 +478,10 @@ test('CountFrom mismatch on write throws', () => {
   );
 });
 
-test('truncated input throws TruncatedInputError', () => {
+test('truncated input throws ScribeTruncatedInputError', () => {
   const bytes = vector('G1_Primitives.bin');
-  assert.throws(() => deserialize(GoldenPrimitives, bytes.slice(0, bytes.length - 1)), TruncatedInputError);
-  assert.throws(() => deserialize(GoldenPrimitives, new Uint8Array(0)), TruncatedInputError);
+  assert.throws(() => deserialize(GoldenPrimitives, bytes.slice(0, bytes.length - 1)), ScribeTruncatedInputError);
+  assert.throws(() => deserialize(GoldenPrimitives, new Uint8Array(0)), ScribeTruncatedInputError);
 });
 
 // ---------------------------------------------------------------------------
@@ -691,7 +691,7 @@ test('robustness: every truncation/corruption of golden payloads fails typed or 
         deserialize(model, bytes.slice(0, len));
       } catch (e) {
         assert.ok(
-          e instanceof ScribeFormatError || e instanceof TruncatedInputError,
+          e instanceof ScribeFormatError || e instanceof ScribeTruncatedInputError,
           `${file} truncated@${len}: unexpected ${String(e)}`,
         );
       }
@@ -703,7 +703,7 @@ test('robustness: every truncation/corruption of golden payloads fails typed or 
         deserialize(model, copy);
       } catch (e) {
         assert.ok(
-          e instanceof ScribeFormatError || e instanceof TruncatedInputError,
+          e instanceof ScribeFormatError || e instanceof ScribeTruncatedInputError,
           `${file} corrupt@${i}: unexpected ${String(e)}`,
         );
       }
@@ -746,7 +746,7 @@ test('brotli converter round-trips where a codec is available', () => {
   assert.ok(bytes.length < value.Data.length);
 });
 
-const addOneConverter: Converter = {
+const addOneConverter: ScribeConverter = {
   write(writer, value) { writer.writeUInt32((value as number) + 1, 'little'); },
   read(reader) { return reader.readUInt32('little') - 1; },
 };
@@ -879,7 +879,7 @@ test('async framing round-trips over 1-byte chunks and rejects truncation', asyn
   assert.ok(first.length > 0);
   await assert.rejects(async () => {
     for await (const _ of readMessagesAsync(oneByte(all.slice(0, all.length - 2)), GoldenPrimitives)) { /* drain */ }
-  }, TruncatedInputError);
+  }, ScribeTruncatedInputError);
 });
 
 test('direct WireWriter/WireReader operations without a model', () => {

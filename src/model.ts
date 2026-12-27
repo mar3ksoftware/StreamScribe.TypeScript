@@ -13,7 +13,9 @@ import type {
   CodecContext,
   FieldDef,
   ModelDef,
+  ModelDefSpec,
   ModelHooks,
+  RowOf,
   ScribeOptions,
   TypeOptions,
 } from './types.js';
@@ -46,21 +48,29 @@ function groupFields(fields: readonly FieldDef[]): FieldDef[][] {
  * type-specific requirements), sorts its fields, and returns the definition
  * to pass to serialize/deserialize. Light-weight plain definitions without
  * `defineModel` also work; this mainly fails fast on model mistakes.
+ *
+ * The const-generic overload infers the row type from the literal
+ * (`ModelDef<D>`), so `serialize`/`deserialize` check row shapes at
+ * compile time ({@link RowOf}); the plain overload keeps pre-3.3.1
+ * call sites working unchanged.
  */
+export function defineModel<const D extends ModelDefSpec>(def: D): ModelDef<D>;
+export function defineModel(def: ModelDef): ModelDef;
 export function defineModel(def: ModelDef): ModelDef {
-  if (!def || typeof def !== 'object' || !Array.isArray(def.fields)) {
+  const model = def as unknown as ModelDef;
+  if (!model || typeof model !== 'object' || !Array.isArray(model.fields)) {
     throw new ScribeFormatError('defineModel expects { name, fields: [...] }.');
   }
-  const fields = sortFields(def.fields);
+  const fields = sortFields(model.fields);
   const names = new Set<string>();
   for (const field of fields) {
     if (names.has(field.name)) {
-      throw new ScribeFormatError(`Duplicate member name '${field.name}' in model '${def.name}'.`);
+      throw new ScribeFormatError(`Duplicate member name '${field.name}' in model '${model.name}'.`);
     }
     names.add(field.name);
-    validateTypeReady(field, def.name);
+    validateTypeReady(field, model.name);
     if (field.when !== undefined) {
-      const condition = getWhen(field, { ...def, fields });
+      const condition = getWhen(field, { ...model, fields });
       const source = fields.find((f) => f.name === condition.source)!;
       if (source.order >= field.order) {
         throw new ScribeFormatError(
@@ -75,19 +85,19 @@ export function defineModel(def: ModelDef): ModelDef {
       for (const field of group) {
         if (field.bitWidth === undefined) {
           throw new ScribeFormatError(
-            `Order ${orders} in model '${def.name}' mixes bit fields with whole members.`,
+            `Order ${orders} in model '${model.name}' mixes bit fields with whole members.`,
           );
         }
-        validateBitField(field, def.name);
+        validateBitField(field, model.name);
       }
       const endian = resolveEndian(group[0], def);
       for (const field of group) {
         if (resolveEndian(field, def) !== endian) {
-          throw new ScribeFormatError(`Bit group at order ${orders} in model '${def.name}' mixes endiannesses.`);
+          throw new ScribeFormatError(`Bit group at order ${orders} in model '${model.name}' mixes endiannesses.`);
         }
       }
     } else if (group[0].bitWidth !== undefined) {
-      validateBitField(group[0], def.name);
+      validateBitField(group[0], model.name);
     }
   }
   // duplicate whole-member orders
@@ -95,11 +105,11 @@ export function defineModel(def: ModelDef): ModelDef {
   for (const group of groupFields(fields)) {
     if (group.length > 1 || group[0].bitWidth !== undefined) continue;
     if (seenOrders.has(group[0].order)) {
-      throw new ScribeFormatError(`Duplicate order ${group[0].order} in model '${def.name}'.`);
+      throw new ScribeFormatError(`Duplicate order ${group[0].order} in model '${model.name}'.`);
     }
     seenOrders.add(group[0].order);
   }
-  return { ...def, fields };
+  return { ...model, fields };
 }
 
 function validateTypeReady(t: TypeOptions, label: string): void {
@@ -175,6 +185,16 @@ export function writeObject(
 }
 
 /** Serializes a value against a model definition to wire bytes. */
+export function serialize<D extends ModelDefSpec>(
+  model: ModelDef<D>,
+  value: RowOf<D>,
+  options?: ScribeOptions,
+): Uint8Array;
+export function serialize(
+  model: ModelDef<ModelDefSpec>,
+  value: object,
+  options?: ScribeOptions,
+): Uint8Array;
 export function serialize(
   model: ModelDef,
   value: object,
@@ -191,6 +211,12 @@ export function serialize(
  * this serializes into a scratch buffer and measures it, so it allocates the
  * payload once.
  */
+export function serializedSize<D extends ModelDefSpec>(
+  model: ModelDef<D>,
+  value: RowOf<D>,
+  options?: ScribeOptions,
+): number;
+export function serializedSize(model: ModelDef<ModelDefSpec>, value: object, options?: ScribeOptions): number;
 export function serializedSize(model: ModelDef, value: object, options?: ScribeOptions): number {
   return serialize(model, value, options).length;
 }
@@ -231,11 +257,21 @@ export function readModel(reader: WireReader, model: ModelDef, ctx: CodecContext
 }
 
 /** Deserializes wire bytes against a model definition. Throws on trailing-data-checked models by the caller. */
+export function deserialize<D extends ModelDefSpec>(
+  model: ModelDef<D>,
+  bytes: Uint8Array,
+  options?: ScribeOptions,
+): RowOf<D>;
 export function deserialize<T = Record<string, unknown>>(
   model: ModelDef,
   bytes: Uint8Array,
   options?: ScribeOptions,
-): T {
+): T;
+export function deserialize(
+  model: ModelDef,
+  bytes: Uint8Array,
+  options?: ScribeOptions,
+): unknown {
   const reader = new WireReader(bytes, options?.maxArrayLength ?? DEFAULT_MAX_ARRAY_LENGTH);
   return readObject(reader, model, options);
 }
@@ -246,13 +282,23 @@ export function deserialize<T = Record<string, unknown>>(
  * the reader's own (see `WireReader`'s constructor); `options` carries the
  * depth/model limits for the walk.
  */
+export function readObject<D extends ModelDefSpec>(
+  reader: WireReader | MutableStream,
+  model: ModelDef<D>,
+  options?: ScribeOptions,
+): RowOf<D>;
 export function readObject<T = Record<string, unknown>>(
   reader: WireReader | MutableStream,
   model: ModelDef,
   options?: ScribeOptions,
-): T {
+): T;
+export function readObject(
+  reader: WireReader | MutableStream,
+  model: ModelDef,
+  options?: ScribeOptions,
+): unknown {
   const value = readModel(reader as unknown as WireReader, model, { options: resolveOptions(options), depth: 0 });
-  return value as T;
+  return value;
 }
 
 const hooks: ModelHooks = {

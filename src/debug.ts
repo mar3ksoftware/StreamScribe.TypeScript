@@ -3,7 +3,7 @@
 // hex-dump that decodes bytes member by member with byte spans.
 
 import { resolveNamedConverter } from './converters.js';
-import { ScribeFormatError, TruncatedInputError } from './errors.js';
+import { ScribeFormatError, ScribeTruncatedInputError } from './errors.js';
 import { canonicalWhen } from './layout.js';
 import { resolveOptions } from './options.js';
 import { isSignedScalar, readPrimitive, underlyingOf } from './primitives.js';
@@ -379,7 +379,7 @@ function previewValue(value: unknown, hint: ScalarType | null): string {
  * ranges; nested members repeat the parent span or their own sub-range
  * exactly as the text dump reports them.
  */
-export interface InspectEntry {
+export interface ScribeInspectEntry {
   /** Byte offset where this entry starts, or -1 for markers (no span). */
   offset: number;
   /** End offset (exclusive), or -1 for markers. */
@@ -396,7 +396,7 @@ export interface InspectEntry {
 
 class InspectWalk {
   output = '';
-  entries: InspectEntry[] = [];
+  entries: ScribeInspectEntry[] = [];
   lines = 0;
   capped = false;
 
@@ -760,7 +760,7 @@ function describeElement(field: FieldDef, model: ModelDef): string {
  * malformed input ends the dump with a `<truncated: ...>` / `<malformed: ...>`
  * marker instead of throwing. Unknown union tags and depth-cap violations throw.
  */
-function inspectCore(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): { text: string; entries: InspectEntry[] } {
+function inspectCore(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): { text: string; entries: ScribeInspectEntry[] } {
   const opts = resolveOptions(options);
   const reader = new WireReader(bytes, opts.maxArrayLength);
   const walk = new InspectWalk(reader, bytes, opts);
@@ -770,7 +770,7 @@ function inspectCore(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions
     walk.plan(model, label, 0);
   } catch (err) {
     if (err instanceof FatalInspectError) throw err;
-    if (err instanceof TruncatedInputError) {
+    if (err instanceof ScribeTruncatedInputError) {
       walk.marker(label, 'truncated: ' + err.message);
       incomplete = true;
     } else if (err instanceof ScribeFormatError && !/exceeds the maximum/.test(err.message)) {
@@ -792,10 +792,10 @@ export function inspect(model: PlanLike, bytes: Uint8Array, options?: ScribeOpti
 
 /**
  * Decodes `bytes` as `model` and returns the structured equivalent of
- * {@link inspect}: one {@link InspectEntry} per member, in stream order,
+ * {@link inspect}: one {@link ScribeInspectEntry} per member, in stream order,
  * with markers for absent/truncated data. Text rendering and error behavior
  * are identical to {@link inspect}.
  */
-export function inspectEntries(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): InspectEntry[] {
+export function inspectEntries(model: PlanLike, bytes: Uint8Array, options?: ScribeOptions): ScribeInspectEntry[] {
   return inspectCore(model, bytes, options).entries;
 }

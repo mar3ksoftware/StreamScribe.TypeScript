@@ -6,6 +6,40 @@ format is frozen and shared with the .NET implementation (see the
 in the .NET repo); this port never changes it independently. Golden vectors in
 `fixtures/golden/` (copied from the .NET repo) guard byte compatibility.
 
+## 3.3.1
+
+- **Breaking (naming alignment, see `CONVENTIONS.md`):** public types renamed to the canonical cross-language names: `Converter` → `ScribeConverter`, `FrameInfo` → `ScribeFrameInfo`, `FrameLengthPrefix` → `ScribeFrameLengthPrefix`, `FramingOptions` → `ScribeFramingOptions`, `IdlDocument` → `ScribeIdlDocument`, `InspectEntry` → `ScribeInspectEntry`, `LengthPrefix` → `ScribeLengthPrefix`, `TaggedField` → `ScribeTaggedField`, `TaggedFieldInfo` → `ScribeTaggedFieldInfo`, `TextEncoding` → `ScribeTextEncoding`, `DateTimeOffsetValue` → `ScribeDateTimeOffset`, `TruncatedInputError` → `ScribeTruncatedInputError`. The 3.3.0 names no longer exist; update references.
+
+- Decoder hardening (no wire change): reading a `decimal` now validates
+  scale (0-28) and reserved flag bits, and reading a `datetime` validates
+  the millisecond range — corrupt values throw `ScribeFormatError`
+  ("Decimal data is malformed." / out-of-range message) instead of
+  producing unencodable strings or Invalid Dates. New cross-language
+  conformance corpus (`fixtures/conformance/corpus.json`, 30 cases) with
+  truncation/bit-flip/length-bomb/depth-bomb sweeps and seeded fuzz
+  round-trips in `test/conformance.test.ts` (see `CONFORMANCE.md`).
+- Typed rows (language-level API for TypeScript): `defineModel` is now
+  const-generic (`defineModel<const D extends ModelDefSpec>(def): ModelDef<D>`),
+  so the schema literal infers its row type. The new `RowOf<D>` mapped
+  type (`ModelDefSpec` / `FieldDefSpec` / `TypeOptionsSpec`,
+  `RowValueOf` / `ScalarRowValue`, `DateTimeOffsetValue` in `types.ts`)
+  gives `serialize` / `deserialize` / `readObject` / `serializedSize`
+  compile-time-checked row shapes — canonical row values per wire type
+  (bigint for 64-bit ints, `Date` for datetime, `Uint8Array` for bytes,
+  nested models and arrays recurse), with `optional`/`when` members as
+  optional properties. Type-level only: zero runtime change, wire bytes
+  identical, and the pre-3.3.1 call shapes (`deserialize<T>(...)`,
+  plain-object rows, programmatic `ModelDef`s) keep working via legacy
+  overloads. Requires TypeScript ≥ 5.0 for const-generic inference
+  (older compilers use the untyped overloads). Type tests in
+  `test/typed-rows.test.ts` (compiled by `bun run build`).
+- Unions and enums, typed the same way: `defineUnion` infers the
+  discriminated `UnionValueOf<D>` (per-tag payload rows) for
+  `serializeUnion`/`deserializeUnion` and for `type: 'union'` fields,
+  and the new `enumDef(name, tsEnum)` helper builds an `EnumDef` from
+  a TypeScript numeric/string enum (or `as const` object) so member
+  names resolve in `when` literals and schema export.
+
 ## 3.3.0
 
 - Frame compression: `FramingOptions.compression: 'lz4'` wraps each frame

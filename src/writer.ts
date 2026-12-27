@@ -7,7 +7,7 @@ import { decimalToBits } from './decimal.js';
 import { ScribeFormatError } from './errors.js';
 import { float16ToBits } from './float16.js';
 import { guidToBytes } from './guid.js';
-import { HOST_ENDIAN, type Endian, type LengthPrefix } from './types.js';
+import { HOST_ENDIAN, type Endian, type ScribeLengthPrefix } from './types.js';
 
 const utf8Encoder = new TextEncoder();
 
@@ -261,7 +261,7 @@ export class WireWriter {
   }
 
   /** Writes a length prefix. */
-  writeLengthPrefix(count: number, prefix: LengthPrefix, endian: Endian = 'little'): void {
+  writeLengthPrefix(count: number, prefix: ScribeLengthPrefix, endian: Endian = 'little'): void {
     switch (prefix) {
       case 'none':
         return;

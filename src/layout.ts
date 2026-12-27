@@ -10,10 +10,10 @@ import type {
   Endian,
   FieldDef,
   IntFormat,
-  LengthPrefix,
+  ScribeLengthPrefix,
   ModelDef,
   ScalarType,
-  TextEncoding,
+  ScribeTextEncoding,
   TypeOptions,
   UnionDef,
 } from './types.js';
@@ -84,11 +84,11 @@ const FORMAT_NAME: Record<IntFormat, string> = {
   sevenBit: 'SevenBit',
 };
 
-const PREFIX_INT: Record<LengthPrefix, number> = { none: 1, u8: 2, u16: 3, u32: 4, varUInt32: 5 };
+const PREFIX_INT: Record<ScribeLengthPrefix, number> = { none: 1, u8: 2, u16: 3, u32: 4, varUInt32: 5 };
 const PREFIX_NAME: Record<number, string> = { 1: 'None', 2: 'U8', 3: 'U16', 4: 'U32', 5: 'VarUInt32' };
 
-const ENCODING_INT: Record<TextEncoding, number> = { utf8: 0, ascii: 1, latin1: 2, utf16: 3 };
-const ENCODING_NAME: Record<TextEncoding, string> = {
+const ENCODING_INT: Record<ScribeTextEncoding, number> = { utf8: 0, ascii: 1, latin1: 2, utf16: 3 };
+const ENCODING_NAME: Record<ScribeTextEncoding, string> = {
   utf8: 'Utf8',
   ascii: 'Ascii',
   latin1: 'Latin1',
@@ -163,7 +163,7 @@ interface ResolvedMember {
   when: string | null;
   optional: boolean;
   padAfter: number;
-  textEncoding: TextEncoding;
+  textEncoding: ScribeTextEncoding;
   converterSegment: string;
   inlineConverter: string | null;
 }

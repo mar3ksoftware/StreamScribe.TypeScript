@@ -17,10 +17,10 @@ export class ScribeFormatError extends Error {
 }
 
 /** Input ended before the value was complete (EndOfStreamException in .NET). */
-export class TruncatedInputError extends Error {
+export class ScribeTruncatedInputError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'TruncatedInputError';
+    this.name = 'ScribeTruncatedInputError';
   }
 }
 

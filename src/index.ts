@@ -26,6 +26,8 @@ export * from './reader.js';
 export * from './schema.js';
 export * from './stream.js';
 export * from './text.js';
+export * from './typed.js';
 export * from './types.js';
 export * from './unions.js';
+export * from './when.js';
 export * from './writer.js';

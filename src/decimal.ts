@@ -13,6 +13,14 @@ export function decimalFromBits(words: readonly number[]): string {
   const mantissa =
     (BigInt(hi >>> 0) << 64n) | (BigInt(mid >>> 0) << 32n) | BigInt(lo >>> 0);
   const scale = (flags >>> 16) & 0xff;
+  // Mirror the .NET decimal constructor's validation (wrapped as
+  // ScribeSerializationException("Decimal data is malformed.") in .NET):
+  // scale must be 0-28 and reserved flag bits (0-15 and 24-30) zero.
+  // Corrupt input is rejected here instead of producing a string that
+  // cannot be re-encoded.
+  if (scale > 28 || (flags & 0x7f00ffff) !== 0) {
+    throw new ScribeFormatError('Decimal data is malformed.');
+  }
   let digits = mantissa.toString();
   if (scale > 0) {
     if (digits.length <= scale) digits = '0'.repeat(scale - digits.length + 1) + digits;

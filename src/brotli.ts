@@ -10,7 +10,7 @@
 // .NET-produced streams decode here and vice versa.
 
 import { ScribeFormatError } from './errors.js';
-import type { Converter } from './types.js';
+import type { ScribeConverter } from './types.js';
 import type { WireReader } from './reader.js';
 import type { WireWriter } from './writer.js';
 
@@ -75,7 +75,7 @@ function defaultBrotliCodec(): BrotliCodec {
  * `maxArrayLength` (default 1,000,000). `codec` defaults to node:zlib where
  * available (Node/Bun); pass one explicitly for browsers or other engines.
  */
-export function makeBrotliConverter(maxArrayLength = 1_000_000, codec?: BrotliCodec): Converter {
+export function makeBrotliConverter(maxArrayLength = 1_000_000, codec?: BrotliCodec): ScribeConverter {
   const resolveCodec = (): BrotliCodec => codec ?? defaultBrotliCodec();
   return {
     name: 'StreamScribe.Serialization.ScribeBrotliConverter',
@@ -121,4 +121,4 @@ export function makeBrotliConverter(maxArrayLength = 1_000_000, codec?: BrotliCo
 }
 
 /** Default Brotli converter instance (node:zlib-backed where available, 1,000,000 caps). */
-export const brotliConverter: Converter = makeBrotliConverter();
+export const brotliConverter: ScribeConverter = makeBrotliConverter();

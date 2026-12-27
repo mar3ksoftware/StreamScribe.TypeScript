@@ -1,5 +1,5 @@
 // Sequential reader over a byte array with bounds tracking and length caps
-// (WIRE-SPEC sections 2-5, 12). Truncated input throws TruncatedInputError;
+// (WIRE-SPEC sections 2-5, 12). Truncated input throws ScribeTruncatedInputError;
 // malformed framing throws ScribeFormatError.
 
 import { crc32, crc32c } from './crc32.js';
@@ -8,17 +8,17 @@ import {
   DEFAULT_MAX_ARRAY_LENGTH,
   PointerOverflowError,
   ScribeFormatError,
-  TruncatedInputError,
+  ScribeTruncatedInputError,
 } from './errors.js';
 import { float16FromBits } from './float16.js';
 import { guidFromBytes } from './guid.js';
 import { decodeText } from './text.js';
-import { HOST_ENDIAN, isLittleEndian, type Endian, type LengthPrefix } from './types.js';
+import { HOST_ENDIAN, isLittleEndian, type Endian, type ScribeLengthPrefix } from './types.js';
 
 /**
  * Low-level cursor reader over a `Uint8Array` (the two-object style
  * counterpart of `ImmutableStream`). Reads are bounds-checked and throw
- * `TruncatedInputError` when the input ends early.
+ * `ScribeTruncatedInputError` when the input ends early.
  */
 export class WireReader {
   private readonly view: DataView;
@@ -63,13 +63,13 @@ export class WireReader {
 
   private need(count: number): void {
     if (count < 0 || this.pos + count > this.bytes.length) {
-      throw new TruncatedInputError(
+      throw new ScribeTruncatedInputError(
         `Truncated input: wanted ${count} byte(s) at offset ${this.pos} (length ${this.bytes.length}).`,
       );
     }
   }
 
-  /** Skips `count` bytes, throwing `TruncatedInputError` past the end. */
+  /** Skips `count` bytes, throwing `ScribeTruncatedInputError` past the end. */
   skip(count: number): void {
     this.need(count);
     this.pos += count;
@@ -123,7 +123,7 @@ export class WireReader {
 
   /**
    * Reads exactly `count` bytes (a copy) — the `ReadBytes` name from .NET.
-   * Throws TruncatedInputError when fewer than `count` bytes remain, without
+   * Throws ScribeTruncatedInputError when fewer than `count` bytes remain, without
    * advancing the cursor.
    */
   readBytes(count: number): Uint8Array {
@@ -180,11 +180,11 @@ export class WireReader {
     return count;
   }
 
-  /** Fills `destination` completely or throws TruncatedInputError (the `ReadExactly` extension). */
+  /** Fills `destination` completely or throws ScribeTruncatedInputError (the `ReadExactly` extension). */
   readExactly(destination: Uint8Array): void {
     const read = this.readInto(destination);
     if (read < destination.length) {
-      throw new TruncatedInputError(
+      throw new ScribeTruncatedInputError(
         `Cannot read ${destination.length} bytes at position ${this.pos} (got ${read}).`,
       );
     }
@@ -193,7 +193,7 @@ export class WireReader {
   /** Byte at an absolute index (the stream indexer in .NET). */
   byteAt(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this.bytes.length) {
-      throw new TruncatedInputError(`Index ${index} is outside the stream (length ${this.bytes.length}).`);
+      throw new ScribeTruncatedInputError(`Index ${index} is outside the stream (length ${this.bytes.length}).`);
     }
     return this.bytes[index];
   }
@@ -382,7 +382,7 @@ export class WireReader {
   }
 
   /** Reads a length/count prefix and enforces the MaxArrayLength cap. */
-  readLengthPrefix(prefix: LengthPrefix, endian: Endian = 'little'): number {
+  readLengthPrefix(prefix: ScribeLengthPrefix, endian: Endian = 'little'): number {
     let count: number;
     switch (prefix) {
       case 'varUInt32':
@@ -398,7 +398,7 @@ export class WireReader {
         count = this.readUInt32(endian);
         break;
       case 'none':
-        throw new ScribeFormatError('LengthPrefix.None carries no length on the wire.');
+        throw new ScribeFormatError('ScribeLengthPrefix.None carries no length on the wire.');
     }
     if (count > this.maxArrayLength) {
       throw new ScribeFormatError(
@@ -429,9 +429,19 @@ export class WireReader {
     return decimalFromBits(words);
   }
 
-  /** Unix milliseconds as a Date (WIRE-SPEC section 2, DateTime). */
+  /** Unix milliseconds as a Date (WIRE-SPEC section 2, DateTime).
+   * Milliseconds outside the representable DateTime range
+   * (0001-01-01T00:00:00Z .. 9999-12-31T23:59:59.999Z, the range every
+   * port can represent) throw instead of silently returning an
+   * Invalid Date or a Date other ports cannot represent. */
   readDateTime(endian: Endian = 'little'): Date {
-    return new Date(Number(this.readInt64(endian)));
+    const ms = Number(this.readInt64(endian));
+    if (ms < -62135596800000 || ms > 253402300799999) {
+      throw new ScribeFormatError(
+        `datetime milliseconds ${ms} are out of the supported range (0001-01-01 to 9999-12-31 UTC).`,
+      );
+    }
+    return new Date(ms);
   }
 
   /** TimeSpan ticks. */

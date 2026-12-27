@@ -27,4 +27,4 @@ jobs:
       # and fails if it is out of sync with package.json.
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test test/golden.test.ts
+      - run: bun test test/golden.test.ts test/typed-rows.test.ts test/conformance.test.ts
