@@ -6,12 +6,12 @@
 
 **Schema-driven binary serialization for TypeScript/JavaScript — byte-compatible with the .NET implementation.**
 
-Define a model once, then serialize plain objects to compact `Uint8Array`s and back.
-The wire format is shared with [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET):
-a TypeScript service and a .NET service speaking the same model exchange identical bytes in both
-directions. The format contract is [WIRE-SPEC](https://github.com/mar3ksoftware/StreamScribe/blob/master/docs/WIRE-SPEC.md),
-locked by frozen golden vectors (`fixtures/golden/`) that this package decodes and re-encodes
-byte-identically. Zero runtime dependencies; runs on Node ≥ 18, Bun ≥ 1.1 and in browsers.
+Define a model once, serialize plain objects to compact `Uint8Array`s and back. The format is
+shared with [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET): a TypeScript
+service and a .NET service speaking the same model exchange identical bytes. Contract:
+[WIRE-SPEC](https://github.com/mar3ksoftware/StreamScribe/blob/master/docs/WIRE-SPEC.md), locked
+by frozen golden vectors (`fixtures/golden/`) re-encoded byte-identically. Zero runtime
+dependencies; Node ≥ 18, Bun ≥ 1.1, browsers.
 
 ```sh
 npm install @mar3ksoftware/streamscribe
@@ -149,32 +149,26 @@ above, instead of attributes on the class itself.
 `defineModel` describes the *wire*, not your domain. Keeping a class as the domain model and
 mapping at the boundary buys you three things:
 
-- **Behavior stays with the class.** Methods, invariants, private state, and constructor
-  logic remain ordinary TypeScript. The wire spec never leaks into your domain code.
-- **Refactors are local.** Rename a class property or reorder class fields freely — only the
-  mapper functions change. The wire spec (`name`/`order`/`type` per field) is the contract
-  other languages bind to, and it does not move.
+- **Behavior stays with the class.** Methods, invariants, private state and constructors
+  remain ordinary TypeScript; the wire spec never leaks into domain code.
+- **Refactors are local.** Rename/reorder class members freely — only mappers change. The
+  wire spec (`name`/`order`/`type`) is the contract other languages bind to, and it stays put.
 - **Types check end to end.** `RowOf<typeof PlayerWire>` (see
   [Advanced: typed rows and the schema API](#advanced-typed-rows-and-the-schema-api)) gives
   the mapper compile-time-checked row shapes in both directions.
 
-If you have no class — plain objects crossing a boundary, generated specs, tests — skip the
-mapper and use rows directly; the same `serialize`/`deserialize` calls apply. The mapper
-pattern is the recommended default whenever a class exists.
+If you have no class — plain objects, generated specs, tests — skip the mapper and use rows
+directly; the same `serialize`/`deserialize` calls apply. With a class, mappers are the
+recommended default.
 
-Could decorators do this instead? TypeScript does have decorator syntax — the legacy
-`experimentalDecorators` flavor (with `emitDecoratorMetadata` and the `reflect-metadata`
-polyfill) and, since TypeScript 5.0, the TC39 standard decorators. Neither is a portable
-attribute system: declared types are erased at compile time, so a decorator cannot see that
-a field is a `bigint` or an array; the two flavors type-check and emit differently, the
-standard flavor is incompatible with `emitDecoratorMetadata` and does not allow parameter
-decorators; and support varies across `tsc`, esbuild, SWC, tsx, Node type-stripping, Bun,
-and browsers. A decorator-based API would therefore still spell out every wire option at the
-decoration site, add transpiler and runtime requirements for every consumer, and could not
-infer the spec from your class — it would be sugar over the same spec data. That is why the
-wire spec here is plain data paired with the class by the mapper functions. (A build-time
-code generator that scans classes and emits specs and mappers — the Dart port's approach —
-remains possible future work; it is not part of this package.)
+Could decorators do this instead? Neither decorator flavor is a portable attribute system:
+types are erased at compile time (a decorator cannot see a `bigint` or array field), the
+legacy and TC39 flavors type-check/emit differently, and support varies across `tsc`,
+esbuild, SWC, tsx, Node type-stripping, Bun and browsers. A decorator API would still spell
+out every wire option, add transpiler/runtime requirements, and could not infer the spec
+from your class. So the spec here is plain data paired with the class by mappers. (A
+build-time generator emitting specs+mappers — the Dart port's approach — is possible
+future work, not part of this package.)
 
 ### The wire spec
 
@@ -1045,7 +1039,7 @@ Names differ where TypeScript idiom differs; the mapping is:
 | `StreamBuilder.CreateMutable()/CreateImmutable()`, `GetInstance().WithContext(…).Build…Stream()` | `StreamBuilder.createMutable()/createImmutable()/getInstance()`, `withContext().buildMutableStream()/buildImmutableStream()`; free functions `createMutableStream()` etc. |
 | `Endian.Little/Big` | `'little' \| 'big'` |
 | `WriteInt32(v, Endian.Big)` / `WriteInt32BigEndian(v)` | `writeInt32(v, 'big')` / `writeInt32BigEndian(v)` |
-| `ScribeExtensions` (c endorsed methods on contexts) | methods on `WireWriter`/`WireReader`/`MutableStream` (`writeStringU8`, `readInto`, `alignRead`, `crc32()`, …) |
+| `ScribeExtensions` (endian methods, native, 24/48-bit, varints, U8/U16/U32 strings, Half/Guid/DateTime, skip/padding/align, CRC32/CRC32C, `ReadInto`/`ReadExactly`, `Slice`, `ToArraySafe`) | methods on the above classes — full parity (plus standalone `crc32C`) |
 | `ScribeStreamExtensions.WriteObject/ReadObject` | `writeObject(writerOrStream, model, value)` / `readObject(readerOrStream, model)` |
 | `BitPack` | `packUInt32`/`unpackUInt32`/… + `getBits`/`setBits`/`getSignedBits`/`setSignedBits`/`maskUInt32` (+ `64` bigint twins) |
 | `*BitwiseExtensions` (`ClearBit`, `HasFlag`, …) | `clearBit`, `setBit`, `isBitSet`, `extractValue`, `insertValue`, `hasFlag`, `setFlag`, `clearFlag` (number or bigint) |
@@ -1071,26 +1065,22 @@ counterpart (see the [name mapping](#name-mapping-from-net)):
 | Converters (CRC32, LZ4, Brotli, named registry) | `crc32Converter`, `lz4Converter`, `brotliConverter`, `registerConverter` — full parity (see codec note below) |
 | Framing, tagged envelopes, handshake (`ScribeProtocol`) | sync + async-chunk framing, `writeTagged`/`readTagged`, `layoutHash`/`fingerprint`/`ensureCompatible` — full parity |
 | Diagnostics (`ScribeDebug`: layout, hash, baseline, inspect), `ScribeSchema` | `dumpLayout`, `layoutHash`, `dumpBaseline`/`verifyBaseline`/`baselinesMatch`, `inspect`/`inspectEntries`, `scanFrames`/`scanTaggedFields`, `toJsonSchema`/`toTypeScript`/`toPython`/`toGo`/`toRust`/`toDart`/`toKotlin` — full parity |
-| Source generator + analyzer + code fixes (compile-time layer, SS1001–SS1016) | **Not ported, by platform shape** — TypeScript has no Roslyn; models are data definitions validated at `defineModel` time (3.3.1 adds const-generic typed rows, `RowOf<D>`, so row shapes are still compile-time checked). There is no analyzer layer to mirror. |
+| Source generator + analyzer + code fixes (SS1001–SS1016) | **Not ported, by platform shape** — no Roslyn in TypeScript; models are data validated at `defineModel` time, and const-generic typed rows (`RowOf<D>`, since 3.3.1) keep shapes compile-checked. |
 | `streamscribe` CLI tool | **Not ported as a binary** — its operations (inspect/schema/baseline/handshake) are library functions above; wrap them in your own script/CI step. |
-| `IBufferWriter<byte>` / span-pinning fast paths (`SerializeToSpan`, `TrySerializeToSpan`, `Deserialize<T>(ReadOnlySpan)`) | **Adapted** — JS has no caller-owned spans to pin into; `serialize` returns a fresh `Uint8Array`, `deserialize` accepts any `Uint8Array` (including views into larger buffers), and `readBytesMemory` gives zero-copy views. `GetSerializedSize` maps to `serializedSize` (allocates; see above). |
+| `IBufferWriter<byte>` / span fast paths (`SerializeToSpan`, `TrySerializeToSpan`, span `Deserialize`) | **Adapted** — JS has no caller-owned spans: `serialize` returns a fresh `Uint8Array`, `deserialize` accepts any `Uint8Array` view, `readBytesMemory` gives zero-copy views, `serializedSize` maps to `GetSerializedSize`. |
 | Legacy reversed string encodings (`WriteStringBigEndian/LittleEndian`, `[Obsolete]` in .NET) | **Not ported** — obsolete upstream; use `writeStringU8/U16/U32`. |
 | `Dispose`/`Clone` lifetime model | **Adapted** — no deterministic disposal in JS; `clone()` copies, streams are GC'd. |
 
 Remaining by-platform-shape notes:
 
-- **Brotli** needs a synchronous codec: built-in via `node:zlib` on Node ≥ 22.3 / 20.16
-  and Bun; on older Node or in browsers pass one to `makeBrotliConverter(maxArrayLength?, codec)`
-  (compressed bytes must be valid Brotli — encoders are not byte-identical across
-  implementations, decoders are interoperable both ways).
-- **LZ4** compression uses a hash-table match finder; compressed bytes are valid LZ4
-  blocks that every StreamScribe decoder reads, but are not byte-identical to the .NET
-  encoder's output. (Decoders are byte-exact both ways.)
-- **Async framing** is expressed over chunk iterables/callbacks instead of
-  `System.IO.Stream` / `System.IO.Pipelines` — same frame format and error semantics,
-  adapted to the JS async model.
-- Truncated/malformed marker text in `inspect` quotes this port's error messages (the
-  .NET dump quotes its own runtime's); float previews use JS number formatting.
+- **Brotli** needs a sync codec: built-in via `node:zlib` (Node ≥ 22.3 / 20.16, Bun);
+  older Node/browsers pass one to `makeBrotliConverter(maxArrayLength?, codec)`. Encoders
+  differ byte-wise; decoders interoperate.
+- **LZ4** uses a hash-table match finder; output is valid LZ4 every decoder reads, not
+  byte-identical to .NET's encoder. (Decoders are byte-exact both ways.)
+- **Async framing** runs over chunk iterables/callbacks instead of `System.IO.Stream` /
+  `System.IO.Pipelines` — same format and error semantics, JS async shape.
+- `inspect` marker text quotes this port's error messages; float previews use JS formatting.
 
 ## API summary
 
@@ -1126,27 +1116,22 @@ Remaining by-platform-shape notes:
 
 ## 3.3.1 additions
 
-- **Typed rows**: `defineModel` is const-generic — the schema literal
-  infers its row type (`RowOf<D>`), and `serialize` / `deserialize` /
-  `readObject` / `serializedSize` check row shapes at compile time
-  (requires TypeScript ≥ 5.0). Type-level only; wire bytes and all
-  pre-3.3.1 call shapes are unchanged (legacy overloads keep
-  `deserialize<T>(...)` and plain-object rows working).
+- **Typed rows**: `defineModel` is const-generic — the schema literal infers its row type
+  (`RowOf<D>`), checked at compile time by `serialize`/`deserialize`/`readObject`/
+  `serializedSize` (TypeScript ≥ 5.0). Type-level only: wire bytes and pre-3.3.1 call
+  shapes (incl. `deserialize<T>(...)`) are unchanged.
 
 ## 3.3.0 additions
 
-- **Frame compression**: `ScribeFramingOptions.compression: 'lz4'` wraps each frame
-  payload (VarUInt32 original length + VarUInt32 compressed length + LZ4
-  block) in the sync and async framing helpers; `compressFramePayload` /
-  `decompressFramePayload` are exported. Default remains none.
-- **JSON projection**: `serializeJson(model, value, options?)` /
-  `deserializeJson(model, json)` for `ModelDef`/`UnionDef` roots (member names,
-  `when` omitted when false, `optional` omitted at default, unions as
-  `{tag, value}`, base64 bytes, ISO string times/guids; converter members and
-  non-finite floats throw).
-- **Schema IDL**: `parseIdl(text)` parses the `.scribe` grammar into
-  `{ models, enums, unions }` definitions for `serialize` and every exporter.
-- **Tagged preservation**: `readAllFields` / `writeAllFields` (+ `ScribeTaggedField`)
+- **Frame compression**: `ScribeFramingOptions.compression: 'lz4'` wraps frame payloads
+  (lengths + LZ4 block) in sync/async framing; `compressFramePayload`/`decompressFramePayload`
+  exported. Default: none.
+- **JSON projection**: `serializeJson`/`deserializeJson` for `ModelDef`/`UnionDef` roots
+  (member names, `when`/`optional` omitted at default, unions `{tag, value}`, base64 bytes,
+  ISO times/guids; converter members and non-finite floats throw).
+- **Schema IDL**: `parseIdl(text)` parses `.scribe` into `{ models, enums, unions }` for
+  `serialize` and every exporter.
+- **Tagged preservation**: `readAllFields`/`writeAllFields` (+ `ScribeTaggedField`)
   round-trip unknown fields in wire order.
 
 ## Build and test
@@ -1164,54 +1149,49 @@ bun test test/golden.test.ts   # or: bun run test:bun
 bun run build                  # tsc build, same as Node
 ```
 
-When consumed from a Bun application, the package's `bun` export condition resolves to
-the TypeScript sources under `src/` directly — no build step needed on the Bun side.
-Node and other runtimes use the `tsc` output in `dist/` as usual. (Commit `bun.lockb`
-after the first `bun install` if you want reproducible Bun installs.)
+From Bun, the `bun` export condition resolves to `src/` directly — no build step needed.
+Other runtimes use the `tsc` output in `dist/`. (Commit `bun.lockb` after the first
+`bun install` for reproducible installs.)
 
-The test suite (`test/golden.test.ts`) decodes the nine frozen vectors in
-`fixtures/golden/` (copied from the .NET repo — the source of truth for the format) and
-re-encodes them byte-identically, then covers layout hashing, schema export, baselines,
-inspection, framing (including 1-byte-chunk async streams), converters, and the direct
-stream operations documented above. If a vector ever changes, the protocol changed —
-ports never change it independently.
+`test/golden.test.ts` decodes the nine frozen vectors in `fixtures/golden/` (from the .NET
+repo, the format's source of truth) and re-encodes them byte-identically, then covers layout
+hashing, schema export, baselines, inspection, framing (incl. 1-byte-chunk async), converters
+and direct streams. If a vector changes, the protocol changed — ports never change it alone.
 
-On top of that, `test/conformance.test.ts` runs the cross-language conformance corpus
-(`fixtures/conformance/corpus.json`, 30 cases shared byte-identically with every port —
-see `CONFORMANCE.md` / `CONVENTIONS.md`): every case must encode/decode byte-identically, every proper
-prefix of the non-optional cases must throw, every single-bit flip must throw or change
-the decoded value, crafted length/depth bombs must be rejected, and seeded random rows
-must round-trip.
+`test/conformance.test.ts` runs the cross-language corpus (`fixtures/conformance/corpus.json`,
+30 cases shared by every port — see `CONFORMANCE.md`/`CONVENTIONS.md`): byte-identical
+encode/decode, every proper prefix of non-optional cases throws, every single-bit flip throws
+or changes the value, length/depth bombs rejected, seeded random rows round-trip.
 
 ## Project layout
 
 ```
 src/
   index.ts        barrel export
-  types.ts        Endian, ScribeLengthPrefix, ScribeTextEncoding, ModelDef/FieldDef, HOST_ENDIAN
-  errors.ts       ScribeFormatError, ScribeTruncatedInputError, PointerOverflowError, ContextNullError, caps
-  writer.ts       WireWriter (append-only byte accumulation, all primitive codecs)
-  reader.ts       WireReader (sequential bounded reads, cursor movement, try-reads)
-  stream.ts       MutableStream / ImmutableStream / StreamBuilder (+ factories)
-  primitives.ts   scalar member codecs (formats, defaults)
-  text.ts         string encodings (UTF-8/ASCII/Latin-1/UTF-16)
-  bitfields.ts    model bit-group packing (wire section 6)
-  bitpack.ts      BitPack helpers (pack/unpack/get/set bits, LSB-first)
-  bitwise.ts      clearBit/setBit/... helpers (number + bigint)
-  chunks.ts       MemoryChunk + generateChunks (+ async streaming)
-  pointer.ts      InteractivePointer (bounded cursor)
-  typed.ts        typed-value codec (strings/bytes/collections/nested dispatch)
-  when.ts         `when` condition evaluation
-  unions.ts       union (de)serialization entry points
-  model.ts        defineModel + serialize/deserialize/writeObject/readObject walk
-  converters.ts   crc32Converter, named registry (+ lz4/brotli in their modules)
-  crc32.ts        IEEE CRC-32 and CRC-32C (Castagnoli)
-  lz4.ts          LZ4 block codec + converter
-  brotli.ts       Brotli converter (node:zlib or injected codec)
-  framing.ts      message framing (sync + async chunks) and tagged envelopes
-  layout.ts       dumpLayout, layoutHash, fingerprint/handshake
-  schema.ts       JSON/TS/Python/Go/Rust/Dart/Kotlin/C#/proto schema export
-  debug.ts        baselines + inspect (annotated hex-dump)
+  types.ts        core types (Endian, prefixes, ModelDef/FieldDef)
+  errors.ts       error types, safety caps
+  writer.ts       WireWriter (append-only writes, primitive codecs)
+  reader.ts       WireReader (bounded reads, cursor, try-reads)
+  stream.ts       MutableStream / ImmutableStream / StreamBuilder
+  primitives.ts   scalar member codecs
+  text.ts         string encodings
+  bitfields.ts    bit-group packing
+  bitpack.ts      BitPack helpers (LSB-first)
+  bitwise.ts      clearBit/setBit/... helpers
+  chunks.ts       MemoryChunk + generateChunks
+  pointer.ts      InteractivePointer
+  typed.ts        typed-value codec
+  when.ts         `when` evaluation
+  unions.ts       union entry points
+  model.ts        defineModel + serialize/deserialize walk
+  converters.ts   crc32Converter, named registry
+  crc32.ts        CRC-32 + CRC-32C
+  lz4.ts          LZ4 codec + converter
+  brotli.ts       Brotli converter
+  framing.ts      framing + tagged envelopes
+  layout.ts       layout hash, fingerprint/handshake
+  schema.ts       schema export (JSON/TS/Py/Go/Rust/Dart/Kotlin/C#/proto)
+  debug.ts        baselines + inspect
   options.ts      ScribeOptions resolution
   bytes.ts, decimal.ts, float16.ts, guid.ts   leaf codecs
 test/golden.test.ts
@@ -1222,12 +1202,11 @@ fixtures/conformance/corpus.json   shared conformance corpus (all ports)
 
 ## Part of the StreamScribe family
 
-This is the TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
-developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript).
-This package (`@mar3ksoftware/streamscribe`) is published on [npm](https://www.npmjs.com/package/@mar3ksoftware/streamscribe).
-Each language port lives in its own repository and publishes independently;
-the wire format is shared, defined by the WIRE-SPEC and golden vectors in the .NET repo,
-and ports never change it independently.
+The TypeScript port of [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) (.NET),
+developed at [mar3ksoftware/StreamScribe.TypeScript](https://github.com/mar3ksoftware/StreamScribe.TypeScript)
+and published on [npm](https://www.npmjs.com/package/@mar3ksoftware/streamscribe). Each port
+lives in its own repo and publishes independently; the shared wire format (WIRE-SPEC + golden
+vectors in the .NET repo) never changes independently per port.
 
 - **.NET** — [StreamScribe](https://github.com/mar3ksoftware/StreamScribe) on
   [NuGet](https://www.nuget.org/packages/StreamScribe) (tool:
@@ -1249,5 +1228,4 @@ and ports never change it independently.
   [Maven Central](https://central.sonatype.com/artifact/io.github.mar3ksoftware/streamscribe)
 ## License
 
-GPL-3.0-only — see `LICENSE.txt`. (Same license as the .NET implementation; if that matters for
-your project, open an issue to discuss.)
+GPL-3.0-only — see `LICENSE.txt` (same as the .NET implementation).
