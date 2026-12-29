@@ -15,6 +15,7 @@ node_modules/
 # `npm test` / `bun run build` run tsc into dist/; the published package is
 # built from src/ on pack/publish, so dist/ is never committed.
 dist/
+dist-test/
 *.tsbuildinfo
 .tsbuildinfo
 

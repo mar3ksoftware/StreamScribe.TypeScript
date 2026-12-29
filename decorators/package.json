@@ -1,0 +1,57 @@
+{
+  "name": "@mar3ksoftware/streamscribe-decorators",
+  "version": "3.3.2",
+  "description": "Legacy decorator front-end for StreamScribe TypeScript (@ScribeModel/@ScribeField class API over the core wire engine; Node.js and Bun).",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mar3ksoftware/StreamScribe.TypeScript.git",
+    "directory": "decorators"
+  },
+  "bugs": {
+    "url": "https://github.com/mar3ksoftware/StreamScribe.TypeScript/issues"
+  },
+  "homepage": "https://github.com/mar3ksoftware/StreamScribe.TypeScript#readme",
+  "author": "mar3ksoftware",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:test": "tsc -p tsconfig.test.json",
+    "test:node": "npm run build && npm run build:test && node dist-test/test/decorators.check.js",
+    "test:bun": "bun run test/decorators.check.ts",
+    "test": "npm run test:node",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@mar3ksoftware/streamscribe": "^3.3.2"
+  },
+  "devDependencies": {
+    "@mar3ksoftware/streamscribe": "file:..",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=18",
+    "bun": ">=1.1.0"
+  }
+}

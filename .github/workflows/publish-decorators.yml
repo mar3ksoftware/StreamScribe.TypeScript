@@ -1,0 +1,29 @@
+name: Publish decorators npm
+
+# Manual only. Publish the core @mar3ksoftware/streamscribe package first
+# (the version this package peers on must exist on the registry).
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - working-directory: decorators
+        run: npm install
+      - working-directory: decorators
+        run: npm run test:node
+      - working-directory: decorators
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

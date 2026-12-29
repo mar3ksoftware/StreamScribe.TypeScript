@@ -168,7 +168,14 @@ esbuild, SWC, tsx, Node type-stripping, Bun and browsers. A decorator API would 
 out every wire option, add transpiler/runtime requirements, and could not infer the spec
 from your class. So the spec here is plain data paired with the class by mappers. (A
 build-time generator emitting specs+mappers — the Dart port's approach — is possible
-future work, not part of this package.)
+future work, not part of this package.) Prefer class-member syntax anyway? The opt-in companion package
+[`@mar3ksoftware/streamscribe-decorators`](decorators/README.md) (`npm install
+@mar3ksoftware/streamscribe-decorators`, or `bun add
+@mar3ksoftware/streamscribe-decorators`) provides legacy
+`@ScribeModel()`/`@ScribeField('int32', { bits: 5 })` decorators that register
+the same specs into this engine — wire types stay explicit arguments (runtime
+decorators cannot see erased types), the core stays zero-dependency, and a
+standard-decorators adapter can slot in later.
 
 ### The wire spec
 
